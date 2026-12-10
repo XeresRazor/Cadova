@@ -9,6 +9,10 @@ import { OriginAxes, AxisIndicator } from "./axes.js";
 import { frameIsometric } from "./camera.js";
 import { ViewportRenderer } from "./rendering.js";
 import { setupLighting } from "./lighting.js";
+import {
+    sectionName, groupBySection, showsTools, matchingKeys, describeGroups, reconcileContainers,
+    resolveHelpImage, placePopover, createStore, storageKey, planMoves, labelClickAction,
+} from "./sections.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -184,15 +188,18 @@ function tabTitle(m) {
 }
 
 function showForm() {
-    form.replaceChildren();
+    closeHelp(false);
     controls.clear();
     for (const [m, tab] of tabs) tab.setAttribute("aria-selected", m === model);
     $("model-menu").value = model.name;
     showModelDescription();
     showByline();
     fields.clear();
-    for (const parameter of model.parameters) form.append(addField(parameter));
-    form.append(settingsEnd);
+    containers.clear();
+    sectionsRoot.replaceChildren();
+    query = "";
+    searchInput.value = "";
+    layoutFields(model.parameters);
     updateReset();
 }
 
@@ -204,6 +211,228 @@ function addField(parameter) {
     const element = field(parameter, fieldCount++);
     fields.set(parameter.key, element);
     return element;
+}
+
+// MARK: Sections
+
+// Puts an element before another in a parent, or last. Where the browser can move an element without
+// resetting it (moveBefore), focus and pointer capture inside it survive.
+function moveElement(parent, element, before) {
+    if (element.parentNode === parent && element.nextSibling === before) return;
+    if (typeof parent.moveBefore === "function" && element.parentNode === parent) parent.moveBefore(element, before);
+    else parent.insertBefore(element, before);
+}
+
+// The element a pointer is held down on, such as a slider being dragged
+let pressed = null;
+document.addEventListener("pointerdown", (event) => { pressed = event.target; }, true);
+for (const type of ["pointerup", "pointercancel"]) document.addEventListener(type, () => { pressed = null; }, true);
+
+// Each section of parameters has a container with a header, and the parameters with no section share
+// one without. The open or closed state of each section, and which fields are folded, are remembered
+// for this page.
+const sectionsRoot = $("sections");
+const searchInput = $("parameter-search");
+const store = createStore(() => window.localStorage);
+const pageKey = location.pathname;
+const containers = new Map(); // by group key, in order of the page
+let layout = { groups: [], parameters: [] };
+let query = "";
+let containerCount = 0;
+
+const isSectionOpen = (section) => store.get(storageKey("sections", pageKey, section)) !== "closed";
+
+function setSectionOpen(section, open) {
+    store.set(storageKey("sections", pageKey, section), open ? "open" : "closed");
+    refreshSections();
+}
+
+function makeContainer(group) {
+    const element = document.createElement("div");
+    element.className = group.section === null ? "section unnamed" : "section";
+    element.dataset.group = group.key;
+    const body = Object.assign(document.createElement("div"), { className: "section-body" });
+    const container = { element, body, button: null, count: null };
+    if (group.section !== null) {
+        body.id = `section-${containerCount++}`;
+        const heading = Object.assign(document.createElement("h2"), { className: "section-heading" });
+        const button = Object.assign(document.createElement("button"), { type: "button", className: "section-toggle" });
+        button.setAttribute("aria-controls", body.id);
+        const chevron = Object.assign(document.createElement("span"), { className: "chevron" });
+        chevron.setAttribute("aria-hidden", "true");
+        const name = Object.assign(document.createElement("span"), { className: "section-name", textContent: group.section });
+        const count = Object.assign(document.createElement("span"), { className: "section-count" });
+        button.append(chevron, name, count);
+        button.addEventListener("click", () => setSectionOpen(group.section, !isSectionOpen(group.section)));
+        heading.append(button);
+        element.append(heading);
+        Object.assign(container, { button, count });
+    }
+    element.append(body);
+    return container;
+}
+
+// The search box and the expand and collapse buttons, offered when there's something to organize
+function updateTools() {
+    const show = showsTools(layout.parameters);
+    $("form-tools").hidden = !show;
+    $("section-buttons").hidden = !layout.groups.some((group) => group.section !== null);
+    if (!show && query) {
+        query = "";
+        searchInput.value = "";
+    }
+}
+
+// Shows the sections as their remembered state and the search say. While searching, only matching
+// fields show, in sections that are open whatever state they were left in, and sections with no match
+// are hidden. Clearing the search brings back the state they were left in.
+function refreshSections() {
+    const matching = matchingKeys(layout.parameters, query);
+    for (const description of describeGroups(layout.groups, matching, isSectionOpen)) {
+        const container = containers.get(description.key);
+        if (!container) continue;
+        container.element.hidden = description.hidden;
+        if (container.button) {
+            container.button.setAttribute("aria-expanded", String(description.open));
+            container.body.hidden = !description.open;
+            container.count.textContent = description.shown === description.total
+                ? String(description.total) : `${description.shown} of ${description.total}`;
+        }
+    }
+    for (const parameter of layout.parameters) {
+        const element = fields.get(parameter.key);
+        if (element) element.hidden = matching !== null && !matching.has(parameter.key);
+    }
+    $("no-results").hidden = matching === null || matching.size > 0;
+    $("expand-all").disabled = $("collapse-all").disabled = matching !== null;
+}
+
+// Return in the search box doesn't submit the form, which would reload the page and lose the values
+form.addEventListener("submit", (event) => event.preventDefault());
+searchInput.addEventListener("input", () => {
+    query = searchInput.value;
+    refreshSections();
+});
+
+for (const [id, open] of [["expand-all", true], ["collapse-all", false]]) {
+    $(id).addEventListener("click", () => {
+        for (const group of layout.groups) {
+            if (group.section !== null) store.set(storageKey("sections", pageKey, group.section), open ? "open" : "closed");
+        }
+        refreshSections();
+    });
+}
+
+// MARK: Help
+
+// A popover with a parameter's help, by the button that opened it. Only one is open at a time.
+const popover = Object.assign(document.createElement("div"), { className: "help-popover", id: "help-popover", hidden: true });
+popover.setAttribute("role", "dialog");
+popover.tabIndex = -1;
+document.body.append(popover);
+let openHelp = null;
+
+function toggleHelp(button, parameter) {
+    const wasOpen = openHelp?.button === button;
+    closeHelp(false);
+    if (!wasOpen) showHelp(button, parameter);
+}
+
+function showHelp(button, parameter) {
+    const { text, image, alt } = parameter.help;
+    popover.replaceChildren();
+    popover.setAttribute("aria-label", `Help for ${parameter.label}`);
+    if (text) {
+        const paragraph = Object.assign(document.createElement("div"), { className: "help-text" });
+        setRichText(paragraph, text);
+        popover.append(paragraph);
+    }
+    let picture = null;
+    if (image) {
+        picture = document.createElement("img");
+        picture.loading = "lazy";
+        picture.alt = alt ?? "";
+        // The popover grows when the image arrives, so it's placed again
+        picture.addEventListener("load", placeHelp);
+        picture.addEventListener("error", () => { picture.remove(); placeHelp(); });
+        popover.append(picture);
+    }
+    openHelp = { button };
+    // The popover is fixed to the window, so it follows its button when the window or the form scrolls
+    window.addEventListener("scroll", placeHelp, true);
+    button.setAttribute("aria-expanded", "true");
+    button.setAttribute("aria-controls", popover.id);
+    popover.hidden = false;
+    placeHelp();
+    if (picture) {
+        helpImageURL(image).then((url) => {
+            if (!url) {
+                picture.remove();
+                placeHelp();
+                return;
+            }
+            if (picture.isConnected) picture.src = url;
+        });
+    }
+}
+
+function closeHelp(returnFocus) {
+    if (!openHelp) return;
+    const { button } = openHelp;
+    openHelp = null;
+    window.removeEventListener("scroll", placeHelp, true);
+    popover.hidden = true;
+    popover.replaceChildren();
+    button.setAttribute("aria-expanded", "false");
+    if (returnFocus) button.focus();
+}
+
+// Below the button, inside the window, or as a sheet along the bottom of a narrow one
+function placeHelp() {
+    if (!openHelp) return;
+    popover.style.left = popover.style.top = "";
+    popover.classList.remove("sheet");
+    const anchor = openHelp.button.getBoundingClientRect();
+    const result = placePopover({
+        anchor,
+        size: { width: popover.offsetWidth, height: popover.offsetHeight },
+        viewport: { width: document.documentElement.clientWidth, height: document.documentElement.clientHeight },
+    });
+    if (result.placement === "sheet") {
+        popover.classList.add("sheet");
+    } else {
+        popover.style.left = `${result.left}px`;
+        popover.style.top = `${result.top}px`;
+    }
+}
+
+document.addEventListener("pointerdown", (event) => {
+    if (openHelp && !popover.contains(event.target) && !openHelp.button.contains(event.target)) closeHelp(false);
+}, true);
+document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && openHelp) {
+        event.preventDefault();
+        closeHelp(true);
+    }
+});
+window.addEventListener("resize", placeHelp);
+
+// The address of a help image: an absolute address as it is, or else the package resource of that
+// name, which the plugin copies next to the page, listed in resources.json
+let resourceList = null;
+async function helpImageURL(name) {
+    const direct = resolveHelpImage(name, []);
+    if (direct?.url) return direct.url;
+    // With the customizer's version, like the other files the page loads
+    const address = (path) => Object.assign(new URL(path, import.meta.url), { search: new URL(import.meta.url).search });
+    try {
+        resourceList ??= fetch(address("resources.json")).then((response) => response.ok ? response.json() : []);
+        const found = resolveHelpImage(name, await resourceList);
+        return found?.resource ? address(`resources/${found.resource.split("/").map(encodeURIComponent).join("/")}`).href : null;
+    } catch {
+        resourceList = null;
+        return null;
+    }
 }
 
 // A parameter's description as a string to compare, with its keys in a fixed order, since the
@@ -223,7 +452,13 @@ function updateParameters(m, parameters) {
     m.parameters = parameters;
     if (m !== model) return;
     if (sameOrder && parameters.every((parameter) => fields.get(parameter.key)?.dataset.parameter === parameterSignature(parameter))) return;
+    layoutFields(parameters);
+}
 
+// Puts the fields for a model's parameters on the form, in a container for each section. Containers
+// and fields that are still wanted stay where they are, and the others are inserted, moved or removed
+// around them.
+function layoutFields(parameters) {
     const keys = new Set(parameters.map((parameter) => parameter.key));
     for (const [key, element] of fields) {
         if (keys.has(key)) continue;
@@ -231,23 +466,57 @@ function updateParameters(m, parameters) {
         fields.delete(key);
         controls.delete(key);
     }
-    const description = form.querySelector(".model-description");
-    let cursor = description ? description.nextSibling : form.firstChild;
-    for (const parameter of parameters) {
-        let element = fields.get(parameter.key);
-        // A parameter can describe itself differently from one build to the next, such as with a range
-        // that depends on another parameter's value. Its control is made again to match, unless it's in
-        // use, in which case a later build updates it.
-        if (element && element.dataset.parameter !== parameterSignature(parameter) && !element.contains(document.activeElement)) {
-            const replacement = addField(parameter);
-            element.replaceWith(replacement);
-            if (element === cursor) cursor = replacement;
-            element = replacement;
-        }
-        element ??= addField(parameter);
-        if (element === cursor) cursor = cursor.nextSibling;
-        else form.insertBefore(element, cursor);
+
+    // A field that's in use keeps its element, and so its section, until a later build changes it
+    const placed = parameters.map((parameter) => {
+        const element = fields.get(parameter.key);
+        return element && element.dataset.parameter !== parameterSignature(parameter) && element.contains(document.activeElement)
+            ? { ...parameter, section: element.dataset.section }
+            : parameter;
+    });
+    const groups = groupBySection(placed);
+    const plan = reconcileContainers([...containers.keys()], groups);
+    for (const key of plan.removed) {
+        containers.get(key).element.remove();
+        containers.delete(key);
     }
+
+    // Containers move as little as possible, and never the one with the control in use, since moving
+    // an element takes the focus, and a slider's pointer capture, from what's in it
+    const current = [...sectionsRoot.children].map((element) => element.dataset.group);
+    for (const group of groups) {
+        if (!containers.has(group.key)) containers.set(group.key, makeContainer(group));
+    }
+    const inUse = [...containers].find(([, container]) =>
+        container.element.contains(document.activeElement) || (pressed && container.element.contains(pressed)));
+    for (const { key, before } of planMoves(current, plan.order, inUse?.[0])) {
+        moveElement(sectionsRoot, containers.get(key).element, before === null ? null : containers.get(before).element);
+    }
+
+    for (const group of groups) {
+        const container = containers.get(group.key);
+        let cursor = container.body.firstChild;
+        for (const parameter of group.parameters) {
+            let element = fields.get(parameter.key);
+            // A parameter can describe itself differently from one build to the next, such as with a range
+            // that depends on another parameter's value. Its control is made again to match, unless it's in
+            // use, in which case a later build updates it.
+            if (element && element.dataset.parameter !== parameterSignature(parameter) && !element.contains(document.activeElement)) {
+                const replacement = addField(parameter);
+                element.replaceWith(replacement);
+                if (element === cursor) cursor = replacement;
+                element = replacement;
+            }
+            element ??= addField(parameter);
+            if (element === cursor) cursor = cursor.nextSibling;
+            else container.body.insertBefore(element, cursor);
+        }
+    }
+
+    layout = { groups, parameters: placed };
+    if (openHelp && !openHelp.button.isConnected) closeHelp(false);
+    updateTools();
+    refreshSections();
 }
 
 function select(next) {
@@ -326,18 +595,51 @@ function field(parameter, index) {
     element.className = "field";
     element.dataset.parameter = parameterSignature(parameter);
     const id = `parameter-${index}`;
+    element.dataset.section = sectionName(parameter) ?? "";
     const head = document.createElement("div");
     head.className = "field-head";
+    const title = document.createElement("div");
+    title.className = "field-title";
     const label = document.createElement("label");
     label.htmlFor = id;
     label.textContent = parameter.label;
-    head.append(label);
+
+    // A button of its own folds the field away, so that the label keeps its meaning of focusing the
+    // control. The label of a folded field unfolds it, and then does its usual job.
+    const collapseKey = storageKey("fields", pageKey, parameter.key);
+    const collapse = Object.assign(document.createElement("button"), { type: "button", className: "field-toggle" });
+    collapse.setAttribute("aria-label", `Show or hide ${parameter.label}`);
+    const setCollapsed = (collapsed, remember = true) => {
+        element.classList.toggle("collapsed", collapsed);
+        collapse.setAttribute("aria-expanded", String(!collapsed));
+        if (remember) store.set(collapseKey, collapsed ? "collapsed" : "open");
+    };
+    collapse.addEventListener("click", () => setCollapsed(!element.classList.contains("collapsed")));
+    label.addEventListener("click", (event) => {
+        if (labelClickAction(element.classList.contains("collapsed")) !== "unfold-and-prevent") return;
+        setCollapsed(false);
+        // The label's control, now shown, isn't clicked by this click: it could flip a checkbox
+        event.preventDefault();
+    });
+    setCollapsed(store.get(collapseKey) === "collapsed", false);
+    title.append(collapse, label);
+
+    const help = parameter.help;
+    if (help && (help.text || help.image)) {
+        const button = Object.assign(document.createElement("button"), { type: "button", className: "help-button", textContent: "?" });
+        button.setAttribute("aria-label", `Help for ${parameter.label}`);
+        button.setAttribute("aria-expanded", "false");
+        button.setAttribute("aria-haspopup", "dialog");
+        button.addEventListener("click", () => toggleHelp(button, parameter));
+        title.append(button);
+    }
+    head.append(title);
     element.append(head);
     if (parameter.description) {
-        const help = document.createElement("div");
-        help.className = "help";
-        help.textContent = parameter.description;
-        element.append(help);
+        const description = document.createElement("div");
+        description.className = "help";
+        description.textContent = parameter.description;
+        element.append(description);
     }
     const control = document.createElement("div");
     control.className = "control";

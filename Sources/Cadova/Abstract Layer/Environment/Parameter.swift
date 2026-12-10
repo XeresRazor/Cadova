@@ -14,6 +14,8 @@ import Foundation
 ///     @Parameter("Columns", in: 1...12) var columns = 4
 ///     @Parameter("Height", in: 10...50, step: 0.5, unit: "mm", description: "Height of the plate")
 ///     var height = 20.0
+///     @Parameter("Rib count", section: "Ribs", help: .image("ribs.svg", alt: "Ribs on the plate"))
+///     var ribs = 3
 ///
 ///     GridPlate(columns: columns, height: height)
 /// }
@@ -34,6 +36,9 @@ import Foundation
 ///
 /// Supported types include `Int`, `Double`, `Bool`, `String`, `Angle`, ``Color``, and ``ParameterChoice`` enums;
 /// see ``ParameterValue`` for details.
+///
+/// A customizer lists parameters with the same `section` together, under a heading that can be
+/// collapsed, and shows `help` in a popover. See <doc:WebCustomizer>.
 ///
 /// To make and publish a customizer, see <doc:WebCustomizer>.
 ///
@@ -63,12 +68,21 @@ import Foundation
     /// What a customizer shows after a number, such as `"mm"` or `"pcs"`, if anything.
     let unit: String?
 
+    /// The section a customizer lists the parameter under, if any.
+    let section: String?
+
+    /// Help a customizer shows in a popover next to the parameter, if any. Never empty.
+    let help: ParameterHelp?
+
     /// Creates a parameter with a label and a default value.
     ///
     /// - Parameters:
     ///   - wrappedValue: The default value.
     ///   - label: What a customizer calls the parameter.
     ///   - description: A short explanation of what the parameter controls, shown by customizers.
+    ///   - section: The name of the section a customizer lists the parameter under. Parameters
+    ///     with the same section are grouped, in the order the first one of each appears.
+    ///   - help: Help a customizer shows in a popover next to the parameter.
     ///   - fileID: Where the parameter is declared, which identifies it. Leave this at its default.
     ///   - line: Where the parameter is declared, which identifies it. Leave this at its default.
     ///   - column: Where the parameter is declared, which identifies it. Leave this at its default.
@@ -76,11 +90,13 @@ import Foundation
         wrappedValue: Value,
         _ label: String,
         description: String? = nil,
+        section: String? = nil,
+        help: ParameterHelp? = nil,
         fileID: String = #fileID,
         line: Int = #line,
         column: Int = #column
     ) {
-        self.init(label: label, defaultValue: wrappedValue, description: description, minimum: nil, maximum: nil, step: nil,
+        self.init(label: label, defaultValue: wrappedValue, description: description, section: section, help: help, minimum: nil, maximum: nil, step: nil,
                   unit: nil, key: ParameterDescriptor.key(label: label, fileID: fileID, line: line, column: column))
     }
 
@@ -97,6 +113,9 @@ import Foundation
     ///   - range: The values a customizer offers.
     ///   - step: The increment a customizer steps the value by.
     ///   - description: A short explanation of what the parameter controls, shown by customizers.
+    ///   - section: The name of the section a customizer lists the parameter under. Parameters
+    ///     with the same section are grouped, in the order the first one of each appears.
+    ///   - help: Help a customizer shows in a popover next to the parameter.
     ///   - fileID: Where the parameter is declared, which identifies it. Leave this at its default.
     ///   - line: Where the parameter is declared, which identifies it. Leave this at its default.
     ///   - column: Where the parameter is declared, which identifies it. Leave this at its default.
@@ -106,11 +125,13 @@ import Foundation
         in range: ClosedRange<Value>,
         step: Value? = nil,
         description: String? = nil,
+        section: String? = nil,
+        help: ParameterHelp? = nil,
         fileID: String = #fileID,
         line: Int = #line,
         column: Int = #column
     ) where Value: Comparable {
-        self.init(label: label, defaultValue: wrappedValue, description: description,
+        self.init(label: label, defaultValue: wrappedValue, description: description, section: section, help: help,
                   minimum: range.lowerBound, maximum: range.upperBound, step: step, unit: nil,
                   key: ParameterDescriptor.key(label: label, fileID: fileID, line: line, column: column))
     }
@@ -127,6 +148,9 @@ import Foundation
     ///   - label: What a customizer calls the parameter.
     ///   - unit: What a customizer shows after the number, such as `"mm"` or `"pcs"`.
     ///   - description: A short explanation of what the parameter controls, shown by customizers.
+    ///   - section: The name of the section a customizer lists the parameter under. Parameters
+    ///     with the same section are grouped, in the order the first one of each appears.
+    ///   - help: Help a customizer shows in a popover next to the parameter.
     ///   - fileID: Where the parameter is declared, which identifies it. Leave this at its default.
     ///   - line: Where the parameter is declared, which identifies it. Leave this at its default.
     ///   - column: Where the parameter is declared, which identifies it. Leave this at its default.
@@ -135,11 +159,13 @@ import Foundation
         _ label: String,
         unit: String,
         description: String? = nil,
+        section: String? = nil,
+        help: ParameterHelp? = nil,
         fileID: String = #fileID,
         line: Int = #line,
         column: Int = #column
     ) where Value: NumericParameterValue {
-        self.init(label: label, defaultValue: wrappedValue, description: description, minimum: nil, maximum: nil, step: nil,
+        self.init(label: label, defaultValue: wrappedValue, description: description, section: section, help: help, minimum: nil, maximum: nil, step: nil,
                   unit: unit, key: ParameterDescriptor.key(label: label, fileID: fileID, line: line, column: column))
     }
 
@@ -158,6 +184,9 @@ import Foundation
     ///   - step: The increment a customizer steps the value by.
     ///   - unit: What a customizer shows after the number, such as `"mm"` or `"pcs"`.
     ///   - description: A short explanation of what the parameter controls, shown by customizers.
+    ///   - section: The name of the section a customizer lists the parameter under. Parameters
+    ///     with the same section are grouped, in the order the first one of each appears.
+    ///   - help: Help a customizer shows in a popover next to the parameter.
     ///   - fileID: Where the parameter is declared, which identifies it. Leave this at its default.
     ///   - line: Where the parameter is declared, which identifies it. Leave this at its default.
     ///   - column: Where the parameter is declared, which identifies it. Leave this at its default.
@@ -168,23 +197,27 @@ import Foundation
         step: Value? = nil,
         unit: String,
         description: String? = nil,
+        section: String? = nil,
+        help: ParameterHelp? = nil,
         fileID: String = #fileID,
         line: Int = #line,
         column: Int = #column
     ) where Value: NumericParameterValue {
-        self.init(label: label, defaultValue: wrappedValue, description: description,
+        self.init(label: label, defaultValue: wrappedValue, description: description, section: section, help: help,
                   minimum: range.lowerBound, maximum: range.upperBound, step: step, unit: unit,
                   key: ParameterDescriptor.key(label: label, fileID: fileID, line: line, column: column))
     }
 
     private init(
-        label: String, defaultValue: Value, description: String?, minimum: Value?, maximum: Value?, step: Value?,
+        label: String, defaultValue: Value, description: String?, section: String?, help: ParameterHelp?, minimum: Value?, maximum: Value?, step: Value?,
         unit: String?, key: String
     ) {
         self.label = label
         self.key = key
         self.defaultValue = defaultValue
         self.description = description
+        self.section = section
+        self.help = help?.nonEmpty
         self.minimum = minimum
         self.maximum = maximum
         self.step = step
@@ -212,7 +245,9 @@ import Foundation
             maximum: maximum?.parameterString,
             step: step?.parameterString,
             unit: unit,
-            description: description
+            description: description,
+            section: section,
+            help: help
         )
     }
 }

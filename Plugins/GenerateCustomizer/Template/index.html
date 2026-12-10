@@ -108,9 +108,77 @@
 
   form { flex: 1; overflow-y: auto; padding: 4px 20px calc(16px + var(--safe-bottom)) calc(20px + var(--safe-left)); }
   .field { padding: 12px 0; border-bottom: 1px solid var(--line); }
-  .field:last-child { border-bottom: none; }
+  .section:not(.unnamed) .field:last-child { border-bottom: none; }
   .field-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+  .field-title { display: flex; align-items: baseline; gap: 4px; min-width: 0; }
   .field label { font-weight: 600; font-size: 14px; }
+  .field[hidden] { display: none; }
+
+  /* A field folds away to its label: its description and control, and a switch or swatch beside the label, hide */
+  .field-toggle, .section-toggle, .help-button {
+    font: inherit; color: var(--muted); background: none; border: none; cursor: pointer;
+  }
+  .field-toggle { width: 18px; height: 18px; padding: 0; flex: none; position: relative; top: 3px; }
+  .field-toggle::before, .section-toggle .chevron::before {
+    content: ""; display: block; width: 6px; height: 6px; margin: 0 auto;
+    border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor;
+    transform: translateY(-2px) rotate(45deg); transition: transform 0.12s;
+  }
+  .field-toggle[aria-expanded="false"]::before { transform: rotate(-45deg); }
+  .field-toggle:hover, .section-toggle:hover, .help-button:hover { color: var(--text); }
+  .field.collapsed .help, .field.collapsed .control,
+  .field.collapsed .field-head > .toggle, .field.collapsed .field-head > .swatch { display: none; }
+  .field.collapsed { padding-bottom: 8px; }
+
+  .help-button {
+    flex: none; width: 18px; height: 18px; padding: 0; border: 1px solid var(--line); border-radius: 50%;
+    font-size: 11.5px; font-weight: 700; line-height: 1; align-self: center;
+  }
+  .help-button[aria-expanded="true"] { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); }
+  .help-popover {
+    position: fixed; z-index: 20; max-width: min(320px, calc(100vw - 16px)); max-height: calc(100vh - 16px);
+    overflow: auto; padding: 10px 12px; font-size: 13px; background: var(--panel); color: var(--text);
+    border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 24px rgba(0, 0, 0, 0.18);
+    overflow-wrap: anywhere;
+  }
+  .help-popover[hidden] { display: none; }
+  .help-popover a { color: var(--accent); }
+  .help-popover .help-text + img { margin-top: 8px; }
+  .help-popover img { display: block; max-width: 100%; height: auto; }
+  /* On a narrow screen, help is a sheet along the bottom of the window */
+  .help-popover.sheet {
+    left: 0; right: 0; bottom: 0; top: auto; max-width: none; max-height: 60vh; border-radius: 12px 12px 0 0;
+    padding-bottom: calc(14px + var(--safe-bottom));
+  }
+
+  .form-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 0 4px; }
+  .form-tools[hidden], .section-buttons[hidden], .no-results[hidden] { display: none; }
+  .form-tools input[type="search"] {
+    flex: 1 1 140px; min-width: 0; font: inherit; font-size: 14px; color: var(--text); background: var(--bg);
+    border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px;
+  }
+  .section-buttons { display: flex; gap: 10px; }
+  .section-buttons button {
+    font: inherit; font-size: 12.5px; color: var(--muted); background: none; border: none; padding: 0; cursor: pointer;
+  }
+  .section-buttons button:hover:not(:disabled) { color: var(--text); text-decoration: underline; }
+  .section-buttons button:disabled { opacity: 0.5; cursor: default; }
+  .no-results { color: var(--muted); font-size: 13px; margin: 12px 0; }
+
+  .section { border-bottom: 1px solid var(--line); }
+  .section[hidden] { display: none; }
+  .section.unnamed { border-bottom: none; }
+  .section-heading { margin: 0; font-size: 14px; }
+  .section-toggle {
+    display: flex; align-items: center; gap: 8px; width: 100%; padding: 10px 0; text-align: left;
+    font-size: 14px; font-weight: 700; color: var(--text);
+  }
+  .section-toggle .chevron { width: 14px; flex: none; color: var(--muted); }
+  .section-toggle[aria-expanded="false"] .chevron::before { transform: rotate(-45deg); }
+  .section-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .section-count { color: var(--muted); font-size: 12px; font-weight: 400; font-variant-numeric: tabular-nums; }
+  .section-body[hidden] { display: none; }
+
   .field .help { color: var(--muted); font-size: 12.5px; margin-top: 2px; }
   .field .control { margin-top: 8px; display: flex; align-items: center; gap: 10px; }
 
@@ -336,6 +404,16 @@
       <select id="model-menu" aria-label="Model" hidden></select>
     </header>
     <form id="parameters" autocomplete="off">
+      <!-- Offered when a parameter has a section, or when there are many parameters -->
+      <div class="form-tools" id="form-tools" hidden>
+        <input type="search" id="parameter-search" placeholder="Search parameters" aria-label="Search parameters" enterkeyhint="search">
+        <div class="section-buttons" id="section-buttons">
+          <button type="button" id="expand-all">Expand all</button>
+          <button type="button" id="collapse-all">Collapse all</button>
+        </div>
+      </div>
+      <div id="sections"></div>
+      <p class="no-results" id="no-results" role="status" hidden>No parameters match.</p>
       <div class="settings-end" id="settings-end">
         <button type="button" class="reset" id="reset" hidden>Reset to defaults</button>
         <a class="licenses" id="licenses" href="licenses.html" target="_blank" rel="noopener">Third-party licenses</a>

@@ -28,8 +28,12 @@ let useLocalXCFramework = false
 // Scripts/build-xcframework.sh prints the checksum, and the xcframework workflow writes both of
 // these lines when it publishes a release. Until a release records a real checksum here, the
 // placeholder makes this manifest fall back to a source build rather than fail to resolve.
+//
+// This fork builds from source everywhere because it changes the API (parameter sections and
+// help), which tomasf's prebuilt 1.3.0 XCFramework does not have. Its checksum is therefore the
+// placeholder of zeros.
 let binaryRelease = "1.3.0"
-let binaryChecksum = "10fd1c4ec37c8071ab38b2ebcea745024aa1d485f033149637a56efd4c3a78b1"
+let binaryChecksum = "0000000000000000000000000000000000000000000000000000000000000000"
 let binaryURL = "https://github.com/tomasf/Cadova/releases/download/\(binaryRelease)/Cadova.xcframework.zip"
 let hasPublishedBinary = !binaryChecksum.allSatisfy { $0 == "0" }
 

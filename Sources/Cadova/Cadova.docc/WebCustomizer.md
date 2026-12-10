@@ -116,6 +116,48 @@ case .box:
 }
 ```
 
+### Organizing parameters
+
+A model with many parameters is easier to use when they are grouped. Give a parameter a `section` and the page lists it under a heading with that name:
+
+```swift
+@Parameter("Width", in: 20...150, unit: "mm", section: "Size") var width = 80.0
+@Parameter("Height", in: 20...150, unit: "mm", section: "Size") var height = 40.0
+@Parameter("Wall thickness", in: 1...6, unit: "mm", section: "Strength") var wall = 2.0
+@Parameter("Quality") var quality = Quality.standard
+```
+
+Sections appear in the order their first parameter is declared, and parameters keep their order within a section. Parameters without a section stay together, without a heading, at the position of the first of them. A section is a block with a header that shows its name and how many parameters it has. Click the header, or press Return or Space on it, to collapse or open the block. Every section starts open, and the page remembers each one's state in the visitor's browser, separately for each page.
+
+A section only affects how the page looks. It isn't part of a parameter's identity, so models that use one declaration with different sections still share its value.
+
+Each parameter can also be folded away on its own. The small arrow beside its label hides its description and control and leaves the label, and the help button if it has one. A folded parameter keeps its value and the model still uses it. The page remembers folded parameters too. Clicking the label of a folded parameter opens it again; otherwise a click on the label moves focus to the control, as usual.
+
+When any parameter has a section, or the model has more than twelve parameters, the page offers a search box above the parameters, which is otherwise left out. When a parameter has a section, it also offers "Expand all" and "Collapse all" buttons beside it. The search shows the parameters whose label, section name or description contains what you type, ignoring case. While searching, sections with a match are open, whatever state they were left in, and the others are hidden. Clearing the search brings back the sections as they were.
+
+### Help for parameters
+
+A description is a single line of plain text under the label. For more, such as an explanation with a picture, give the parameter `help`. The page shows a small `?` button beside the label, and clicking it opens a popover with the help below the button. It closes when you click elsewhere, press Escape, open another one, or switch to another model. On a narrow screen it is a sheet along the bottom of the window.
+
+```swift
+// Text only. A string literal is help text.
+@Parameter("Fold count", in: 1...8, section: "Folds",
+           help: "How many times the strip is folded.\nSee https://example.com/folding")
+var folds = 3
+
+// An image only
+@Parameter("Fold angle", in: 10...90, unit: "°", help: .image("folds.svg", alt: "The angle between two folds"))
+var angle = 45.0
+
+// Text and an image
+@Parameter("Lip", help: ParameterHelp(text: "The lip holds the strip in place.", image: "lip.png", alt: "A cross-section of the lip"))
+var lip = true
+```
+
+Help text keeps its line breaks, and web addresses in it become links. Help with neither text nor an image is ignored.
+
+An image is either an address that starts with `http://` or `https://`, which the page uses as it is, or the name of an image file in your package's resources. Add the file to your target's resources, with `.copy` or `.process` in the manifest, as described under Resources below. The page finds it next to itself, among the resource files the customizer copies, so `"folds.svg"` matches a file with that name, and a name with a directory, such as `"Images/folds.svg"`, matches that path in a resource bundle. Browsers show `.svg`, `.png`, `.jpg`, `.jpeg`, `.webp` and `.gif` files. Since the page downloads every resource when it loads, keep help images small.
+
 ### Resources
 
 Files your package includes as resources, with `.copy` or `.process` in its manifest, come along to the customizer, from your package and from its dependencies. Your code finds them through `Bundle.module` as it does natively, so nothing changes in how you read them:

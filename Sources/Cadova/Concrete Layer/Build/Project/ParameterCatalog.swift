@@ -12,6 +12,10 @@ internal struct ParameterDescriptor: Sendable, Hashable {
     let step: String?
     let unit: String?
     let description: String?
+    /// The customizer section the parameter is listed under, if any
+    var section: String? = nil
+    /// Help a customizer shows in a popover, if any. Never empty.
+    var help: ParameterHelp? = nil
 }
 
 extension ParameterDescriptor {
@@ -295,7 +299,7 @@ internal final class ParameterCatalog: Sendable {
 
 extension ParameterDescriptor: Encodable {
     private enum CodingKeys: String, CodingKey {
-        case key, label, type, options, unit, description
+        case key, label, type, options, unit, description, section, help
         case defaultValue = "default", minimum, maximum, step
     }
 
@@ -316,6 +320,8 @@ extension ParameterDescriptor: Encodable {
         }
         try container.encodeIfPresent(unit, forKey: .unit)
         try container.encodeIfPresent(description, forKey: .description)
+        try container.encodeIfPresent(section, forKey: .section)
+        try container.encodeIfPresent(help, forKey: .help)
         for (value, key) in [(defaultValue, CodingKeys.defaultValue), (minimum, .minimum), (maximum, .maximum), (step, .step)] {
             guard let value else { continue }
             try encode(value, as: key, in: &container)

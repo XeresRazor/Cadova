@@ -158,7 +158,8 @@ struct GenerateCustomizer: CommandPlugin {
         try fileManager.createDirectory(at: output, withIntermediateDirectories: true)
 
         let template = pluginDirectory.appending(path: "Template")
-        for name in try fileManager.contentsOfDirectory(atPath: template.path) {
+        // Tests for the page's scripts sit next to them in the template but don't belong in the output
+        for name in try fileManager.contentsOfDirectory(atPath: template.path) where !name.hasSuffix(".test.js") {
             let destination = output.appending(path: name)
             try? fileManager.removeItem(at: destination)
             try fileManager.copyItem(at: template.appending(path: name), to: destination)
