@@ -124,7 +124,18 @@ function setRichText(element, text) {
 function updateMetadata(m, metadata) {
     const changed = ["title", "description", "author", "license"].filter((key) => m[key] !== metadata[key]);
     if (!changed.length) return;
-    for (const key of changed) m[key] = metadata[key];
+    for (const key of changed) {
+        // A title or description the model shared with the project stays shared: it is the project's
+        // own, which a build can change along with the parameters (a summary of the sizes, say), so
+        // the project's copy follows, and the model's description isn't shown a second time as its own
+        const previous = m[key];
+        const shared = ["title", "description"].includes(key) && catalog[key] === previous;
+        m[key] = metadata[key];
+        if (shared) {
+            for (const other of models) if (other[key] === previous) other[key] = metadata[key];
+            catalog[key] = metadata[key];
+        }
+    }
     // Tab titles depend on each other, since a clash names the groups too
     for (const [other, tab] of tabs) tab.textContent = tabTitle(other);
     const option = [...$("model-menu").options].find((option) => option.value === m.name);
