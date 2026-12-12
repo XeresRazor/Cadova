@@ -131,7 +131,7 @@ Sections appear in the order their first parameter is declared, and parameters k
 
 A section only affects how the page looks. It isn't part of a parameter's identity, so models that use one declaration with different sections still share its value.
 
-Each parameter can also be folded away on its own. The small arrow beside its label hides its description and control and leaves the label, and the help button if it has one. A folded parameter keeps its value and the model still uses it. The page remembers folded parameters too. Clicking the label of a folded parameter opens it again; otherwise a click on the label moves focus to the control, as usual.
+Each parameter can also be folded away on its own. The small arrow beside its label hides its description and control and leaves the label, and the help button if it has one, and its reset button while it has a changed value. A folded parameter keeps its value and the model still uses it. The page remembers folded parameters too. Clicking the label of a folded parameter opens it again; otherwise a click on the label moves focus to the control, as usual.
 
 When any parameter has a section, or the model has more than twelve parameters, the page offers a search box above the parameters, which is otherwise left out. When a parameter has a section, it also offers "Expand all" and "Collapse all" buttons beside it. The search shows the parameters whose label, section name or description contains what you type, ignoring case. While searching, sections with a match are open, whatever state they were left in, and the others are hidden. Clearing the search brings back the sections as they were.
 
@@ -157,6 +157,12 @@ var lip = true
 Help text keeps its line breaks, and web addresses in it become links. Help with neither text nor an image is ignored.
 
 An image is either an address that starts with `http://` or `https://`, which the page uses as it is, or the name of an image file in your package's resources. Add the file to your target's resources, with `.copy` or `.process` in the manifest, as described under Resources below. The page finds it next to itself, among the resource files the customizer copies, so `"folds.svg"` matches a file with that name, and a name with a directory, such as `"Images/folds.svg"`, matches that path in a resource bundle. Browsers show `.svg`, `.png`, `.jpg`, `.jpeg`, `.webp` and `.gif` files. Since the page downloads every resource when it loads, keep help images small.
+
+### Resetting parameters
+
+When a parameter's value differs from its default, a small button with a circular arrow appears beside its label, after the help button if there is one. It resets that parameter alone to its default and builds the model again. Its tooltip, which screen readers also announce, names the default the way the page shows it, with its unit, such as "Reset Width to 40 mm", "Reset Thick to off" or "Reset Corners to Rounded". The button goes away once the value is back at its default, whether the button, the control itself, "Reset to defaults" or a loaded settings file put it there. A number counts as its default when it's as near to it as its step allows, and a color in any form of the same color. A build that changes a parameter's default, such as one that depends on another value, updates the button too.
+
+The button stays beside the label when the parameter is folded, so a folded parameter still shows that it has been changed and can still be reset. After a reset, the focus moves to the parameter's control, or to its fold arrow when it's folded. "Reset to defaults", at the end of the settings, resets every parameter of the model on screen at once, including the ones it isn't showing.
 
 ### Saving and loading settings
 

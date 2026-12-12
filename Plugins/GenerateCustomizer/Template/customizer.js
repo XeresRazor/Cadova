@@ -14,6 +14,7 @@ import {
     resolveHelpImage, placePopover, createStore, storageKey, planMoves, labelClickAction,
 } from "./sections.js";
 import { colorHex, fitValue, isDefault, parse, serialize, fileName, fileExtension, loadMessage } from "./configuration.js";
+import { resetStates, resetUpdates } from "./reset.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -35,6 +36,9 @@ const changed = {};
 
 const form = $("parameters");
 const controls = new Map();
+// Each field's reset button, by parameter key: the button, what takes the focus after it's used, and
+// the state it shows, { visible, label }
+const resets = new Map();
 const tabs = new Map();
 
 // Sets the page up for the model chosen by the page's cadova-model meta tag, or else every model that
@@ -202,6 +206,7 @@ function tabTitle(m) {
 function showForm() {
     closeHelp(false);
     controls.clear();
+    resets.clear();
     for (const [m, tab] of tabs) tab.setAttribute("aria-selected", m === model);
     $("model-menu").value = model.name;
     showModelDescription();
@@ -477,6 +482,7 @@ function layoutFields(parameters) {
         element.remove();
         fields.delete(key);
         controls.delete(key);
+        resets.delete(key);
     }
 
     // A field that's in use keeps its element, and so its section, until a later build changes it
@@ -529,6 +535,8 @@ function layoutFields(parameters) {
     if (openHelp && !openHelp.button.isConnected) closeHelp(false);
     updateTools();
     refreshSections();
+    // A build can change a parameter's default, and its range, and so the value it gets
+    refreshResets();
 }
 
 function select(next) {
@@ -615,6 +623,14 @@ function field(parameter, index) {
         button.addEventListener("click", () => toggleHelp(button, parameter));
         title.append(button);
     }
+
+    // A button of its own resets the parameter to its default. It shows only while the value differs
+    // from the default, and stays in the label's row when the field is folded. refreshResets shows,
+    // hides and names it.
+    const reset = Object.assign(document.createElement("button"), { type: "button", className: "reset-button", hidden: true });
+    reset.append(resetIcon());
+    reset.addEventListener("click", () => resetParameter(parameter.key));
+    title.append(reset);
     head.append(title);
     element.append(head);
     if (parameter.description) {
@@ -628,6 +644,8 @@ function field(parameter, index) {
     element.append(control);
 
     let setValue;
+    // The element that takes the focus back after the reset button is used
+    let focusTarget;
     switch (parameter.type) {
         case "boolean": {
             // A label around the checkbox, so a click anywhere on the switch toggles it
@@ -639,6 +657,7 @@ function field(parameter, index) {
             head.append(toggle);
             element.removeChild(control);
             setValue = (value) => { input.checked = value; };
+            focusTarget = () => input;
             break;
         }
         case "color": {
@@ -654,6 +673,7 @@ function field(parameter, index) {
             head.append(input);
             element.removeChild(control);
             setValue = (value) => { input.value = hasAlpha ? value : value.slice(0, 7); };
+            focusTarget = () => input;
             break;
         }
         case "choice": {
@@ -674,12 +694,15 @@ function field(parameter, index) {
                 setValue = (value) => {
                     for (const [option, button] of buttons) button.setAttribute("aria-pressed", option === value);
                 };
+                // The option chosen, or else the first
+                focusTarget = () => (buttons.find(([, button]) => button.getAttribute("aria-pressed") === "true") ?? buttons[0])?.[1];
             } else {
                 const select = Object.assign(document.createElement("select"), { id });
                 for (const { value, label } of parameter.options) select.append(new Option(label, value));
                 select.addEventListener("change", () => update(parameter.key, select.value));
                 control.append(select);
                 setValue = (value) => { select.value = value; };
+                focusTarget = () => select;
             }
             break;
         }
@@ -716,6 +739,7 @@ function field(parameter, index) {
             const unit = parameter.type === "angle" ? "°" : parameter.unit;
             if (unit) control.append(Object.assign(document.createElement("span"), { className: "unit", textContent: unit }));
             setValue = (value) => { number.value = value; if (range) range.value = value; };
+            focusTarget = () => number;
             break;
         }
         default: {
@@ -724,10 +748,14 @@ function field(parameter, index) {
             input.addEventListener("input", () => update(parameter.key, input.value));
             control.append(input);
             setValue = (value) => { input.value = value; };
+            focusTarget = () => input;
         }
     }
     setValue(valueFor(parameter));
     controls.set(parameter.key, setValue);
+    // Folded, the control is hidden, so the focus goes to the button that unfolds it
+    const focus = () => (element.classList.contains("collapsed") ? collapse : (focusTarget() ?? collapse)).focus();
+    resets.set(parameter.key, { button: reset, focus, state: null });
     return element;
 }
 
@@ -736,6 +764,56 @@ function update(key, value) {
     settingsStatus.textContent = "";
     updateReset();
     requestBuild();
+}
+
+// MARK: Resetting
+
+// A circular arrow, drawn with the page's text color
+function resetIcon() {
+    const namespace = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(namespace, "svg");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("aria-hidden", "true");
+    svg.setAttribute("focusable", "false");
+    for (const d of ["M3 12a9 9 0 1 0 2.64-6.36L3 8.27", "M3 3v5.27h5.27"]) {
+        const path = document.createElementNS(namespace, "path");
+        path.setAttribute("d", d);
+        svg.append(path);
+    }
+    return svg;
+}
+
+// A parameter as the model last described it, with the default it has now
+function currentParameter(key) {
+    return model.parameters.find((parameter) => parameter.key === key) ?? model.known.get(key);
+}
+
+// Resets one parameter to its default, as Reset does for all of them, and gives the focus back to its
+// control, since the button goes away
+function resetParameter(key) {
+    const parameter = currentParameter(key);
+    const entry = resets.get(key);
+    if (!parameter || !entry) return;
+    delete changed[key];
+    controls.get(key)?.(parameter.default);
+    settingsStatus.textContent = "";
+    updateReset();
+    requestBuild();
+    entry.focus();
+}
+
+// Shows each field's reset button while its value differs from its default, and names it after the
+// default. Only the buttons whose state changed are touched.
+function refreshResets() {
+    const parameters = layout.parameters.filter((parameter) => resets.has(parameter.key));
+    const applied = new Map([...resets].filter(([, entry]) => entry.state).map(([key, entry]) => [key, entry.state]));
+    for (const { key, visible, label } of resetUpdates(resetStates(parameters, valueFor), applied)) {
+        const entry = resets.get(key);
+        entry.button.hidden = !visible;
+        entry.button.title = label;
+        entry.button.setAttribute("aria-label", label);
+        entry.state = { visible, label };
+    }
 }
 
 // Resetting is only offered once the model has values to reset, hidden ones included
@@ -749,6 +827,7 @@ $("licenses").search = new URL(import.meta.url).search;
 function updateReset() {
     resetButton.hidden = !isReady || !Object.keys(changed).some((key) => model?.known.has(key));
     settingsButtons.hidden = !isReady || !models.some((m) => m.known.size > 0);
+    refreshResets();
 }
 
 // Resets every parameter the model has used, including ones it shares with other models

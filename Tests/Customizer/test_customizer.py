@@ -185,7 +185,7 @@ def test(browser, base_url):
     check(units.get("Width") == "mm" and units.get("Holes") == "pcs" and units.get("Thick") is None,
           f"Units after the number fields are wrong: {units}")
     expect(page.page.get_by_role("checkbox", name="Thick")).to_be_attached()
-    expect(page.page.get_by_role("button", name="Rounded")).to_have_attribute("aria-pressed", "true")
+    expect(page.page.get_by_role("button", name="Rounded", exact=True)).to_have_attribute("aria-pressed", "true")
     default = page.download()
     check(abs(default.extent(0) - 40) < 0.01, f"Default width is {default.extent(0)}, expected 40")
     check(abs(default.extent(2) - 3) < 0.01, f"Default thickness is {default.extent(2)}, expected 3")
@@ -208,7 +208,7 @@ def test(browser, base_url):
     check(abs(changed.extent(2) - 6) < 0.01, f"Thickness after changing the width is {changed.extent(2)}, expected 6")
     expect(page.page).to_have_url(re.compile(r"/index\.html$"))
 
-    page.rebuild(lambda: page.page.get_by_role("button", name="Square").click())
+    page.rebuild(lambda: page.page.get_by_role("button", name="Square", exact=True).click())
     square = page.download()
     check(square.triangles < changed.triangles,
           f"Square corners should need fewer triangles than rounded ones ({square.triangles} vs {changed.triangles})")
@@ -338,12 +338,12 @@ def test_dynamic_parameters(browser, base_url):
 
     # Square corners have no radius, so the field goes, and the fields around it stay
     page.number_field("Width").evaluate("field => field.dataset.marked = 'yes'")
-    page.rebuild(lambda: page.page.get_by_role("button", name="Square").click())
+    page.rebuild(lambda: page.page.get_by_role("button", name="Square", exact=True).click())
     expect(page.page.locator(".field label", has_text="Corner radius")).to_have_count(0)
     check(page.number_field("Width").get_attribute("data-marked") == "yes", "The form was rebuilt instead of updated")
 
     # Rounding them again brings it back, with the value it had, in the same place
-    page.rebuild(lambda: page.page.get_by_role("button", name="Rounded").click())
+    page.rebuild(lambda: page.page.get_by_role("button", name="Rounded", exact=True).click())
     expect(radius).to_have_value("5")
     labels = page.page.locator(".field label").all_text_contents()
     check(labels.index("Corner radius") == labels.index("Corners") + 1, f"The corner radius came back out of place: {labels}")
@@ -352,7 +352,7 @@ def test_dynamic_parameters(browser, base_url):
 
     # Reset brings back the defaults, including for the hidden value, and goes away until
     # something changes again
-    page.rebuild(lambda: page.page.get_by_role("button", name="Square").click())
+    page.rebuild(lambda: page.page.get_by_role("button", name="Square", exact=True).click())
     expect(page.page.locator("#reset")).to_be_visible()
     page.rebuild(lambda: page.page.locator("#reset").click())
     expect(radius).to_have_value("3")
@@ -430,6 +430,133 @@ def test_settings_file(browser, base_url):
         expect(page.page.locator("#settings-status")).to_contain_text(message)
         expect(page.number_field("Width")).to_have_value("80")
     expect(page.page.get_by_role("tab", name="Test Plate", exact=True)).to_have_attribute("aria-selected", "true")
+    check(not page.errors, f"The page had errors: {page.errors}")
+    page.page.context.close()
+
+
+def test_parameter_reset(browser, base_url):
+    """Each parameter has a reset button of its own beside its label, there only while its value differs
+    from the default. It resets that parameter alone, builds again and gives the focus to the control."""
+    page = CustomizerPage(browser.new_page(), base_url)
+    # The download link, as in browsers that can't ask where to save
+    page.page.add_init_script("Object.defineProperty(window, 'showSaveFilePicker', { value: undefined })")
+    page.open()
+
+    def reset_button(label):
+        field = page.page.locator(".field").filter(has=page.page.locator(".field-title label", has_text=re.compile(f"^{re.escape(label)}$")))
+        return field.locator(".reset-button")
+
+    # Nothing has changed, so no field offers a reset
+    expect(page.page.locator(".field .reset-button:visible")).to_have_count(0)
+
+    # A number: the button names the default with its unit, and resets the slider and the field
+    page.rebuild(lambda: page.set_number("Width", "80"))
+    width = reset_button("Width")
+    expect(width).to_be_visible()
+    expect(width).to_have_attribute("title", "Reset Width to 40 mm")
+    expect(page.page.get_by_role("button", name="Reset Width to 40 mm")).to_be_visible()
+    expect(page.page.locator("#reset")).to_be_visible()
+    page.rebuild(lambda: width.click())
+    expect(page.number_field("Width")).to_have_value("40")
+    expect(page.page.locator('input[type="range"][aria-label="Width"]')).to_have_value("40")
+    expect(width).to_be_hidden()
+    expect(page.page.locator("#reset")).to_be_hidden()
+    expect(page.number_field("Width")).to_be_focused()
+    plate = page.download()
+    check(abs(plate.extent(0) - 40) < 0.01, f"Width after its reset is {plate.extent(0)}, expected 40")
+
+    # Setting the default by hand hides the button too
+    page.rebuild(lambda: page.set_number("Width", "41"))
+    expect(width).to_be_visible()
+    page.rebuild(lambda: page.set_number("Width", "40"))
+    expect(width).to_be_hidden()
+    page.rebuild(lambda: page.page.locator("#reset").click())
+
+    # A switch, reset from the keyboard; resetting one parameter leaves the others' values alone
+    page.rebuild(lambda: page.set_number("Width", "80"))
+    page.rebuild(lambda: page.page.get_by_role("checkbox", name="Thick").check())
+    thick = reset_button("Thick")
+    expect(thick).to_have_attribute("title", "Reset Thick to off")
+    thick.focus()
+    page.rebuild(lambda: page.page.keyboard.press("Enter"))
+    expect(page.page.get_by_role("checkbox", name="Thick")).not_to_be_checked()
+    expect(page.page.get_by_role("checkbox", name="Thick")).to_be_focused()
+    expect(thick).to_be_hidden()
+    expect(width).to_be_visible()
+    expect(page.number_field("Width")).to_have_value("80")
+    thin = page.download()
+    check(abs(thin.extent(2) - 3) < 0.01 and abs(thin.extent(0) - 80) < 0.01,
+          f"After resetting Thick the plate is {thin.extent(0)} wide and {thin.extent(2)} thick, expected 80 and 3")
+
+    # A choice, reset with Space, brings back the parameter that only its default option has
+    page.rebuild(lambda: page.page.get_by_role("button", name="Square", exact=True).click())
+    expect(page.page.locator(".field label", has_text="Corner radius")).to_have_count(0)
+    corners = reset_button("Corners")
+    expect(corners).to_have_attribute("title", "Reset Corners to Rounded")
+    corners.focus()
+    page.rebuild(lambda: page.page.keyboard.press("Space"))
+    expect(page.page.get_by_role("button", name="Rounded", exact=True)).to_have_attribute("aria-pressed", "true")
+    expect(page.page.get_by_role("button", name="Rounded", exact=True)).to_be_focused()
+    expect(page.number_field("Corner radius")).to_have_value("3")
+    expect(reset_button("Corner radius")).to_be_hidden()
+
+    # The tab order in a field's head is the fold arrow, the reset button, then the control
+    toggle = page.page.locator(".field", has=page.page.locator("label", has_text=re.compile("^Width$"))).locator(".field-toggle")
+    toggle.focus()
+    page.page.keyboard.press("Tab")
+    expect(width).to_be_focused()
+    page.page.keyboard.press("Tab")
+    expect(page.page.locator('input[type="range"][aria-label="Width"]')).to_be_focused()
+
+    # Folded, the field keeps the button in its label's row, and the focus goes to the fold arrow
+    toggle.click()
+    expect(page.number_field("Width")).to_be_hidden()
+    expect(width).to_be_visible()
+    page.rebuild(lambda: width.click())
+    expect(width).to_be_hidden()
+    expect(toggle).to_be_focused()
+    toggle.click()
+    expect(page.number_field("Width")).to_have_value("40")
+
+    # While searching, the matching fields' buttons work as usual
+    page.rebuild(lambda: page.set_number("Width", "70"))
+    if page.page.locator("#form-tools").is_visible():
+        page.page.locator("#parameter-search").fill("width")
+        expect(width).to_be_visible()
+        page.rebuild(lambda: width.click())
+        expect(width).to_be_hidden()
+        page.page.locator("#parameter-search").fill("")
+        page.rebuild(lambda: page.set_number("Width", "70"))
+
+    # A loaded settings file shows the buttons for the values it changes
+    with page.page.expect_download(timeout=TIMEOUT) as download:
+        page.page.locator("#save-settings").click()
+    text = Path(download.value.path()).read_text()
+    page.rebuild(lambda: page.page.locator("#reset").click())
+    expect(width).to_be_hidden()
+    page.rebuild(lambda: page.page.locator("#settings-input").set_input_files(
+        files=[{"name": "mine.customizerfixture", "mimeType": "application/json", "buffer": text.encode()}]))
+    expect(page.number_field("Width")).to_have_value("70")
+    expect(width).to_be_visible()
+
+    # Another model has its own defaults, and its color is compared in any form of the same color
+    page.rebuild(lambda: page.page.get_by_role("tab", name="Spacer", exact=True).click())
+    expect(reset_button("Width")).to_be_hidden()
+    color = reset_button("Color")
+    expect(color).to_have_attribute("title", "Reset Color to #3366cc")
+    page.rebuild(lambda: page.page.locator("input[type=color]").evaluate("""swatch => {
+        swatch.value = "#ff8800";
+        swatch.dispatchEvent(new Event("input", { bubbles: true }));
+    }"""))
+    expect(color).to_be_visible()
+    page.rebuild(lambda: color.click())
+    expect(color).to_be_hidden()
+    expect(page.page.locator("input[type=color]")).to_be_focused()
+
+    # Back on the plate, its changed value still has its button
+    page.rebuild(lambda: page.page.get_by_role("tab", name="Test Plate", exact=True).click())
+    expect(page.number_field("Width")).to_have_value("70")
+    expect(width).to_be_visible()
     check(not page.errors, f"The page had errors: {page.errors}")
     page.page.context.close()
 
@@ -1951,7 +2078,7 @@ def main(arguments):
     local = LocalOnly(base_url)
     with sync_playwright() as playwright:
         runs = [(engine, run, []) for engine in engines for run in (
-            test, test_tabs, test_shared_parameters, test_dynamic_parameters, test_settings_file, test_dependent_ranges, test_metadata, test_licenses, test_model_menu, test_single_model, test_grid, test_grid_theme, test_viewer_defaults, test_grid_navigation, test_line_rendering, test_sharp_edges, test_lighting, test_navigation, test_touch_navigation, test_axes, test_worker_recovery, test_loading_recovery, test_worker_timeouts, test_model_session, test_preview_matches_3mf,
+            test, test_tabs, test_shared_parameters, test_dynamic_parameters, test_settings_file, test_parameter_reset, test_dependent_ranges, test_metadata, test_licenses, test_model_menu, test_single_model, test_grid, test_grid_theme, test_viewer_defaults, test_grid_navigation, test_line_rendering, test_sharp_edges, test_lighting, test_navigation, test_touch_navigation, test_axes, test_worker_recovery, test_loading_recovery, test_worker_timeouts, test_model_session, test_preview_matches_3mf,
         ) if not only or run.__name__ in only]
         if "chromium" in engines and (not only or "test_without_webgl" in only):
             runs.append(("chromium", test_without_webgl, ["--disable-webgl", "--disable-3d-apis"]))
