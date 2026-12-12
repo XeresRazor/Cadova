@@ -158,6 +158,38 @@ Help text keeps its line breaks, and web addresses in it become links. Help with
 
 An image is either an address that starts with `http://` or `https://`, which the page uses as it is, or the name of an image file in your package's resources. Add the file to your target's resources, with `.copy` or `.process` in the manifest, as described under Resources below. The page finds it next to itself, among the resource files the customizer copies, so `"folds.svg"` matches a file with that name, and a name with a directory, such as `"Images/folds.svg"`, matches that path in a resource bundle. Browsers show `.svg`, `.png`, `.jpg`, `.jpeg`, `.webp` and `.gif` files. Since the page downloads every resource when it loads, keep help images small.
 
+### Saving and loading settings
+
+Below the page's heading, "Save settings" and "Load settings" keep a configuration in a file, to come back to it later or share it. They appear once the model has loaded, on any page with parameters to change.
+
+Save settings writes every value that differs from its default, for every model on the page, and which model is on screen. Browsers that can ask where to save a file do so; the others download it. The file is named after the product, with the product as its extension: a product called `sprue-holder` saves `sprue-holder.sprue-holder`. In the name and the extension, letters are lower case, and anything other than letters and digits, such as spaces or dots, becomes a hyphen. Load settings opens a file with that extension, or a `.json` file.
+
+The file is JSON:
+
+```json
+{
+  "format": "cadova-configuration",
+  "version": 1,
+  "product": "sprue-holder",
+  "model": "holder",
+  "values": {
+    "4f1c2a9e": 60,
+    "9b07d3c1": "square",
+    "c2e8a410": true
+  }
+}
+```
+
+The keys under `values` are the ones the page uses for the parameters, which stand for where each parameter is declared, so a file only fits the customizer it was saved from, and models that share a parameter share its value in the file too.
+
+Loading a file replaces every changed value on the page with the file's, builds the model again, and switches to the model it names, if the page has it. The page refuses a file as a whole, and changes nothing, when it isn't JSON, isn't a settings file, was saved from another product's customizer, or comes from a newer version of the format than the page reads.
+
+Otherwise the page goes through the file's values. A value for a parameter the page knows has to be of the kind the parameter takes: a number for a number, `true` or `false` for a switch, one of the options for a choice, and a color as `#rrggbb` or `#rrggbbaa`. A value of the wrong kind is ignored. A parameter the page doesn't know yet, such as one that only appears for some choice, or on a model that hasn't been built since the page opened, keeps its value if it is a number, `true` or `false`, or text, and the value applies when the parameter appears, the way the page keeps the values of fields it hides. Anything else is ignored: lists, objects, `null`, names longer than 200 characters, and text longer than 10,000 characters.
+
+Numbers are kept as the file has them, and, like any value on the page, are brought into the parameter's range and onto its step when they're used. So a value whose range depends on another one in the same file, such as a number of holes that depends on the width, takes effect once the build with the new width widens its range. Until then its field shows the value brought into the range it has.
+
+A line under the buttons says what happened, such as "Loaded 14 settings. 3 more apply when their fields appear. 1 ignored." The ignored values, each with the reason, are listed in the browser's console.
+
 ### Resources
 
 Files your package includes as resources, with `.copy` or `.process` in its manifest, come along to the customizer, from your package and from its dependencies. Your code finds them through `Bundle.module` as it does natively, so nothing changes in how you read them:

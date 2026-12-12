@@ -13,6 +13,7 @@ import {
     sectionName, groupBySection, showsTools, matchingKeys, describeGroups, reconcileContainers,
     resolveHelpImage, placePopover, createStore, storageKey, planMoves, labelClickAction,
 } from "./sections.js";
+import { colorHex, fitValue, isDefault, parse, serialize, fileName, fileExtension, loadMessage } from "./configuration.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -550,30 +551,14 @@ function select(next) {
     }
 }
 
-// The value a parameter gets: a changed value made to fit it (clamped to its range, or its default if
-// it's not a value this parameter can take), or else its default
+// The value a parameter gets: a changed value made to fit it (brought into its range and onto its
+// step, or its default if it's not a value this parameter can take), or else its default. The rules
+// are in configuration.js, which settings files are read with too.
 function valueFor(parameter) {
     const value = changed[parameter.key];
     if (value === undefined) return parameter.default;
-    switch (parameter.type) {
-        case "boolean":
-            return typeof value === "boolean" ? value : parameter.default;
-        case "choice":
-            return parameter.options.some((option) => option.value === value) ? value : parameter.default;
-        case "color":
-            return typeof value === "string" && /^#[0-9a-f]{6}([0-9a-f]{2})?$/i.test(value) ? value : parameter.default;
-        case "integer":
-        case "number":
-        case "angle": {
-            if (typeof value !== "number" || Number.isNaN(value)) return parameter.default;
-            let result = parameter.type === "integer" ? Math.round(value) : value;
-            if (parameter.minimum !== undefined) result = Math.max(result, parameter.minimum);
-            if (parameter.maximum !== undefined) result = Math.min(result, parameter.maximum);
-            return result;
-        }
-        default:
-            return String(value);
-    }
+    const fitted = fitValue(parameter, value);
+    return "value" in fitted ? fitted.value : parameter.default;
 }
 
 // Only changed values are sent; the model uses its defaults for the rest. So a parameter that starts
@@ -585,20 +570,6 @@ function valuesFor(m) {
 
 function buildKey(m) {
     return JSON.stringify(valuesFor(m));
-}
-
-// A color input's value in the hexadecimal the model reads: "#rrggbb", or "#rrggbbaa" if it isn't
-// opaque. Browsers with alpha in their color picker report CSS instead, such as
-// "color(srgb 1 0.4 0 / 0.5)". Returns null for anything else.
-function colorHex(value) {
-    if (/^#[0-9a-f]{6}$/i.test(value)) return value.toLowerCase();
-    const match = value.match(/^color\(srgb\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)(?:\s*\/\s*([\d.]+)(%?))?\s*\)$/);
-    if (!match) return null;
-    const [, red, green, blue, alpha, percent] = match;
-    const opacity = alpha === undefined ? 1 : Number(alpha) / (percent ? 100 : 1);
-    const components = [red, green, blue].map(Number).concat(opacity < 0.998 ? [opacity] : []);
-    return "#" + components.map((component) =>
-        Math.round(Math.min(Math.max(component, 0), 1) * 255).toString(16).padStart(2, "0")).join("");
 }
 
 function field(parameter, index) {
@@ -762,6 +733,7 @@ function field(parameter, index) {
 
 function update(key, value) {
     changed[key] = value;
+    settingsStatus.textContent = "";
     updateReset();
     requestBuild();
 }
@@ -776,6 +748,7 @@ $("licenses").search = new URL(import.meta.url).search;
 
 function updateReset() {
     resetButton.hidden = !isReady || !Object.keys(changed).some((key) => model?.known.has(key));
+    settingsButtons.hidden = !isReady || !models.some((m) => m.known.size > 0);
 }
 
 // Resets every parameter the model has used, including ones it shares with other models
@@ -785,6 +758,130 @@ resetButton.addEventListener("click", () => {
     updateReset();
     requestBuild();
 });
+
+// MARK: Settings files
+
+// Save settings writes the changed values of every model, and the model on screen, to a file named
+// after the product, which Load settings reads back. The rules for the file are in configuration.js.
+const settingsButtons = $("settings-file");
+const settingsStatus = $("settings-status");
+const settingsInput = $("settings-input");
+const productName = document.querySelector('meta[name="cadova-product"]')?.content;
+settingsInput.accept = `.${fileExtension(productName)},.json,application/json`;
+
+// Every parameter any model has used, by key. Models that share a parameter share its key.
+function allParameters() {
+    const all = new Map();
+    for (const m of [model, ...models]) {
+        for (const [key, parameter] of m.known) if (!all.has(key)) all.set(key, parameter);
+    }
+    return all;
+}
+
+function settingsText() {
+    const parameters = allParameters();
+    const values = {};
+    for (const key of Object.keys(changed)) {
+        const parameter = parameters.get(key);
+        // A value kept from a file for a parameter that hasn't appeared yet is saved as it is
+        if (!parameter) {
+            values[key] = changed[key];
+            continue;
+        }
+        const value = valueFor(parameter);
+        if (!isDefault(parameter, value)) values[key] = value;
+    }
+    return serialize({ product: productName, model: model.name, values });
+}
+
+// Where the browser can ask where to save (showSaveFilePicker), it does; elsewhere the file is
+// downloaded. A browser can turn down the file type, such as for an extension it doesn't allow, and
+// then it's asked for the name alone.
+async function pickSaveFile(name) {
+    try {
+        return await window.showSaveFilePicker({
+            suggestedName: name,
+            types: [{ description: "Customizer settings", accept: { "application/json": [`.${fileExtension(productName)}`] } }],
+        });
+    } catch (error) {
+        if (error.name !== "TypeError") throw error;
+        return window.showSaveFilePicker({ suggestedName: name });
+    }
+}
+
+$("save-settings").addEventListener("click", async () => {
+    const text = settingsText();
+    const name = fileName(productName);
+    if (typeof window.showSaveFilePicker === "function") {
+        let handle = null;
+        try {
+            handle = await pickSaveFile(name);
+        } catch (error) {
+            if (error.name === "AbortError") return; // the visitor cancelled
+            console.warn("Couldn't ask where to save, so the file is downloaded instead:", error);
+        }
+        if (handle) {
+            try {
+                const writable = await handle.createWritable();
+                await writable.write(text);
+                await writable.close();
+                settingsStatus.textContent = `Saved settings to ${handle.name}.`;
+            } catch (error) {
+                console.warn("Couldn't save the settings:", error);
+                settingsStatus.textContent = "Couldn't save the settings.";
+            }
+            return;
+        }
+    }
+    const url = URL.createObjectURL(new Blob([text], { type: "application/json" }));
+    Object.assign(document.createElement("a"), { href: url, download: name }).click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    settingsStatus.textContent = `Saved settings as ${name}.`;
+});
+
+$("load-settings").addEventListener("click", () => settingsInput.click());
+
+settingsInput.addEventListener("change", async () => {
+    const file = settingsInput.files[0];
+    settingsInput.value = ""; // so that choosing the same file again loads it again
+    if (file) loadSettings(file);
+});
+
+// Reads a settings file. One that isn't for this page changes nothing. Otherwise its values replace
+// the changed ones, through the same controls and build as Reset, and its model comes on screen. Like
+// the values the page keeps for hidden fields, they're fitted to their parameters when used, so the
+// controls show them brought into the ranges they have now, and a later build with wider ranges, or
+// with parameters that weren't on the page yet, uses them as the file has them.
+async function loadSettings(file) {
+    let text;
+    try {
+        if (file.size > 1e6) throw new Error("The file is too large to be a settings file.");
+        text = await file.text();
+    } catch (error) {
+        console.warn("Couldn't read the settings file:", error);
+        settingsStatus.textContent = "Couldn't read this file.";
+        return;
+    }
+    const result = parse(text, { product: productName, parameters: allParameters() });
+    if (!result.ok) {
+        settingsStatus.textContent = result.error;
+        return;
+    }
+    for (const key of Object.keys(changed)) delete changed[key];
+    Object.assign(changed, result.values);
+
+    const saved = models.find((m) => m.name === result.model);
+    if (saved && saved !== model) {
+        select(saved); // makes the form again from the values, and builds
+    } else {
+        for (const parameter of model.parameters) controls.get(parameter.key)?.(valueFor(parameter));
+        requestBuild();
+    }
+    updateReset();
+
+    for (const { key, reason } of result.ignored) console.warn(`Ignored the setting "${key}" in ${file.name}: ${reason}`);
+    settingsStatus.textContent = loadMessage(result);
+}
 
 // The model on screen is kept in the address, so a link can open the customizer on a given tab
 function writeHash() {

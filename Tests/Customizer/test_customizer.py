@@ -361,6 +361,79 @@ def test_dynamic_parameters(browser, base_url):
     page.page.context.close()
 
 
+def test_settings_file(browser, base_url):
+    """Save settings writes the changed values of every model and the model on screen to a file named
+    after the product, and Load settings brings them back. A file for another customizer changes nothing."""
+    page = CustomizerPage(browser.new_page(), base_url)
+    # The download link, as in browsers that can't ask where to save
+    page.page.add_init_script("Object.defineProperty(window, 'showSaveFilePicker', { value: undefined })")
+    page.open()
+    expect(page.page.locator("#save-settings")).to_be_visible()
+    expect(page.page.locator("#load-settings")).to_be_visible()
+    check(page.page.locator("#settings-input").get_attribute("accept") == ".customizerfixture,.json,application/json",
+          f"The file picker accepts {page.page.locator('#settings-input').get_attribute('accept')}")
+    page.rebuild(lambda: page.set_number("Width", "80"))
+    page.rebuild(lambda: page.set_number("Holes", "4"))
+    page.rebuild(lambda: page.page.get_by_role("tab", name="Washer", exact=True).click())
+    page.rebuild(lambda: page.set_number("Thickness", "3"))
+
+    with page.page.expect_download(timeout=TIMEOUT) as download:
+        page.page.locator("#save-settings").click()
+    check(download.value.suggested_filename == "customizerfixture.customizerfixture",
+          f"The settings file is named {download.value.suggested_filename}")
+    text = Path(download.value.path()).read_text()
+    saved = json.loads(text)
+    check(text.endswith("}\n"), "The settings file doesn't end with a line break")
+    check(list(saved) == ["format", "version", "product", "model", "values"], f"The file's fields are {list(saved)}")
+    check(saved["format"] == "cadova-configuration" and saved["version"] == 1 and saved["product"] == "CustomizerFixture",
+          f"The file's header is {saved}")
+    check(saved["model"] == "extras/washer", f"The file names the model {saved['model']}")
+    check(sorted(saved["values"].values()) == [3, 4, 80], f"The file's values are {saved['values']}")
+    expect(page.page.locator("#settings-status")).to_contain_text("Saved settings")
+
+    # A fresh page loads them, on the saved tab, with the other model's value too
+    page.open()
+    expect(page.number_field("Width")).to_have_value("40")
+    page.rebuild(lambda: page.page.locator("#settings-input").set_input_files(
+        files=[{"name": "mine.customizerfixture", "mimeType": "application/json", "buffer": text.encode()}]))
+    expect(page.page.get_by_role("tab", name="Washer", exact=True)).to_have_attribute("aria-selected", "true")
+    expect(page.number_field("Thickness")).to_have_value("3")
+    expect(page.page.locator("#settings-status")).to_have_text("Loaded 3 settings.")
+    expect(page.page.locator("#reset")).to_be_visible()
+    page.rebuild(lambda: page.page.get_by_role("tab", name="Test Plate", exact=True).click())
+    expect(page.number_field("Width")).to_have_value("80")
+
+    # On the tab on screen, values are set in place. A name the page doesn't know yet is kept for when
+    # its field appears, and a value no setting takes is ignored.
+    other = dict(saved, model="plate", values={**saved["values"], "no-such-key": 1, "broken": None})
+    page.rebuild(lambda: page.page.locator("#settings-input").set_input_files(
+        files=[{"name": "edited.json", "mimeType": "application/json", "buffer": json.dumps(other).encode()}]))
+    expect(page.page.locator("#settings-status")).to_have_text(
+        "Loaded 3 settings. 1 more applies when its field appears. 1 ignored.")
+    expect(page.number_field("Width")).to_have_value("80")
+
+    # A value whose range depends on another value in the file keeps the file's number: the holes'
+    # range at the default width ends at 4, and at 80 mm at 9
+    holes_key = next(key for key, value in saved["values"].items() if value == 4)
+    wide = dict(saved, model="plate", values={**saved["values"], holes_key: 8})
+    page.open()
+    page.rebuild(lambda: page.page.locator("#settings-input").set_input_files(
+        files=[{"name": "wide.json", "mimeType": "application/json", "buffer": json.dumps(wide).encode()}]))
+    expect(page.number_field("Holes")).to_have_value("8", timeout=TIMEOUT)
+    expect(page.number_field("Width")).to_have_value("80")
+
+    # A file for another customizer, or not a settings file at all, changes nothing
+    refused = [(json.dumps(dict(saved, product="Other", values={})), "not for this customizer"), ("not json", "isn't valid JSON")]
+    for content, message in refused:
+        page.page.locator("#settings-input").set_input_files(
+            files=[{"name": "x.json", "mimeType": "application/json", "buffer": content.encode()}])
+        expect(page.page.locator("#settings-status")).to_contain_text(message)
+        expect(page.number_field("Width")).to_have_value("80")
+    expect(page.page.get_by_role("tab", name="Test Plate", exact=True)).to_have_attribute("aria-selected", "true")
+    check(not page.errors, f"The page had errors: {page.errors}")
+    page.page.context.close()
+
+
 def test_dependent_ranges(browser, base_url):
     """A range that depends on another parameter follows it, and so does a value chosen within it."""
     page = CustomizerPage(browser.new_page(), base_url)
@@ -1878,7 +1951,7 @@ def main(arguments):
     local = LocalOnly(base_url)
     with sync_playwright() as playwright:
         runs = [(engine, run, []) for engine in engines for run in (
-            test, test_tabs, test_shared_parameters, test_dynamic_parameters, test_dependent_ranges, test_metadata, test_licenses, test_model_menu, test_single_model, test_grid, test_grid_theme, test_viewer_defaults, test_grid_navigation, test_line_rendering, test_sharp_edges, test_lighting, test_navigation, test_touch_navigation, test_axes, test_worker_recovery, test_loading_recovery, test_worker_timeouts, test_model_session, test_preview_matches_3mf,
+            test, test_tabs, test_shared_parameters, test_dynamic_parameters, test_settings_file, test_dependent_ranges, test_metadata, test_licenses, test_model_menu, test_single_model, test_grid, test_grid_theme, test_viewer_defaults, test_grid_navigation, test_line_rendering, test_sharp_edges, test_lighting, test_navigation, test_touch_navigation, test_axes, test_worker_recovery, test_loading_recovery, test_worker_timeouts, test_model_session, test_preview_matches_3mf,
         ) if not only or run.__name__ in only]
         if "chromium" in engines and (not only or "test_without_webgl" in only):
             runs.append(("chromium", test_without_webgl, ["--disable-webgl", "--disable-3d-apis"]))
