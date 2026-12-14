@@ -181,6 +181,9 @@ internal struct ProjectBuild: Sendable {
         // A customizer either asks for every model's parameters, or for one model, written where it says
         if let path = request?.parameterListPath {
             let catalog = await ParameterCatalog.collect(options: options, content: content)
+            guard catalog.duplicates.isEmpty else {
+                return Self.report(catalog.duplicates)
+            }
             do {
                 try catalog.jsonData().write(to: URL(expandingFilePath: path))
             } catch {
@@ -189,6 +192,24 @@ internal struct ProjectBuild: Sendable {
             }
             return 0
         }
+        let (failures, duplicates) = await ParameterDeclarations.checking {
+            await build(request: request, context: context)
+        }
+        return failures + Self.report(duplicates)
+    }
+
+    /// Logs each label declared more than once in a file, which makes a build fail.
+    ///
+    /// - Returns: The number of errors.
+    static func report(_ duplicates: [ParameterDeclarations.Duplicate]) -> Int {
+        for duplicate in duplicates {
+            logger.error("\(duplicate.description)")
+        }
+        return duplicates.count
+    }
+
+    /// Builds the project's models, or the one a customizer's request names.
+    private func build(request: CustomizerRequest?, context: EvaluationContext) async -> Int {
         let url = request?.outputDirectory.map { URL(expandingFilePath: $0) } ?? root
 
         // Collect directives. The project's own content reads the values a customizer chose, like its

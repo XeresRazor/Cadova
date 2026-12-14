@@ -125,7 +125,8 @@ public struct Model: Sendable, ModelBuildable {
 
             // A standalone model has no `Project` above it to end the process, so its failures
             // are still only logged.
-            _ = await build(URL: directory)
+            let (_, duplicates) = await ParameterDeclarations.checking { await build(URL: directory) }
+            _ = ProjectBuild.report(duplicates)
         }
     }
 

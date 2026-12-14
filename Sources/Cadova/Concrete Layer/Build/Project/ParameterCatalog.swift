@@ -19,23 +19,101 @@ internal struct ParameterDescriptor: Sendable, Hashable {
 }
 
 extension ParameterDescriptor {
-    /// A parameter's key: an opaque digest of where it's declared and its label. It only has to agree
-    /// between a customizer and the model built along with it, so it needn't survive edits to the
-    /// model, and doesn't reveal its source.
-    static func key(label: String, fileID: String, line: Int, column: Int) -> String {
+    /// A parameter's key: an opaque digest of the file it's declared in and its label. Moving a
+    /// declaration within its file keeps its key, so values a visitor saved still fit after the model
+    /// is edited, while renaming the label or moving the declaration to another file gives it a new
+    /// one. The digest doesn't reveal the model's source, and is only hexadecimal digits, which suit
+    /// JSON, addresses and element IDs alike.
+    static func key(label: String, fileID: String) -> String {
         var hasher = StableHasher()
         for text in [fileID, label] {
             let bytes = Array(text.utf8)
             hasher.combine(bytes.count)
             hasher.combine(bytes: bytes)
         }
-        hasher.combine(line)
-        hasher.combine(column)
         let digest = hasher.finalize()
         return [digest.high, digest.low].map { word in
             let hex = String(word, radix: 16)
             return String(repeating: "0", count: 16 - hex.count) + hex
         }.joined()
+    }
+}
+
+/// Where a parameter is declared. Only the file takes part in its key; the line and column tell
+/// declarations apart, so that two with the same label in one file can be reported.
+internal struct ParameterSite: Sendable, Hashable, Comparable {
+    let fileID: String
+    let line: Int
+    let column: Int
+
+    static func < (lhs: Self, rhs: Self) -> Bool {
+        (lhs.fileID, lhs.line, lhs.column) < (rhs.fileID, rhs.line, rhs.column)
+    }
+}
+
+/// The declarations of the parameters a build creates or reads, by key, to find labels declared more
+/// than once in one file. Those would share a key, and with it a value, so a build that has any
+/// fails. Every use of one declaration is the same site, so a declaration that several models read
+/// is still one parameter.
+internal final class ParameterDeclarations: Sendable {
+    @TaskLocal static var current: ParameterDeclarations? = nil
+
+    private let state = Mutex<[String: Declarations]>([:])
+
+    private struct Declarations {
+        let label: String
+        var sites: Set<ParameterSite>
+    }
+
+    /// Two or more declarations of one label in one file.
+    struct Duplicate: Sendable, Equatable, CustomStringConvertible {
+        let label: String
+        let fileID: String
+        /// Where each declaration is, in the order of the file
+        let sites: [ParameterSite]
+
+        var description: String {
+            let places: String
+            if Set(sites.map(\.line)).count == sites.count {
+                places = (sites.count == 1 ? "line " : "lines ") + Self.list(sites.map { "\($0.line)" })
+            } else {
+                places = Self.list(sites.map { "line \($0.line), column \($0.column)" })
+            }
+            return """
+                Parameter "\(label)" is declared more than once in \(fileID), on \(places). A parameter \
+                is identified by its file and label, so a label can only be declared once in a file. Give \
+                each of these parameters a label of its own.
+                """
+        }
+
+        private static func list(_ items: [String]) -> String {
+            guard let last = items.last, items.count > 1 else { return items.first ?? "" }
+            return items.dropLast().joined(separator: ", ") + " and " + last
+        }
+    }
+
+    func register(key: String, label: String, site: ParameterSite) {
+        state.withLock { declarations in
+            declarations[key, default: Declarations(label: label, sites: [])].sites.insert(site)
+        }
+    }
+
+    /// The labels declared more than once in a file, ordered by file and label
+    var duplicates: [Duplicate] {
+        state.withLock { declarations in
+            declarations.values.filter { $0.sites.count > 1 }.map { entry in
+                let sites = entry.sites.sorted()
+                return Duplicate(label: entry.label, fileID: sites[0].fileID, sites: sites)
+            }
+        }.sorted { ($0.fileID, $0.label) < ($1.fileID, $1.label) }
+    }
+
+    /// Runs part of a build with a new set of declarations, and returns what it made along with the
+    /// labels it declared more than once in a file.
+    static func checking<T>(_ body: () async throws -> T) async rethrows -> (T, duplicates: [Duplicate]) {
+        let declarations = ParameterDeclarations()
+        let result = try await $current.withValue(declarations) { try await body() }
+        return (result, declarations.duplicates)
     }
 }
 
@@ -205,6 +283,13 @@ internal final class ParameterCatalog: Sendable {
 
     private let models = Mutex<[Model]>([])
     private let projectMetadata = Mutex<Metadata?>(nil)
+    private let duplicateDeclarations = Mutex<[ParameterDeclarations.Duplicate]>([])
+
+    /// The labels the project declares more than once in a file. A customizer can't tell those
+    /// parameters apart, so a catalog that has any is an error, and isn't written.
+    var duplicates: [ParameterDeclarations.Duplicate] {
+        duplicateDeclarations.withLock { $0 }
+    }
 
     /// A model's parameters, with the title, description, author and license from its metadata for
     /// a customizer to show.
@@ -245,6 +330,18 @@ internal final class ParameterCatalog: Sendable {
         @ProjectContentBuilder content: @Sendable @escaping () async -> [BuildDirective]
     ) async -> ParameterCatalog {
         let catalog = ParameterCatalog()
+        let (_, duplicates) = await ParameterDeclarations.checking {
+            await collect(into: catalog, options: options, content: content)
+        }
+        catalog.duplicateDeclarations.withLock { $0 = duplicates }
+        return catalog
+    }
+
+    private static func collect(
+        into catalog: ParameterCatalog,
+        options: [ModelOptions],
+        content: @Sendable @escaping () async -> [BuildDirective]
+    ) async {
         await $current.withValue(catalog) {
             let (directives, projectParameters) = await ParameterRecorder.recordingEnclosing {
                 await ModelContext(isCollectingModels: true).whileCurrent {
@@ -264,7 +361,6 @@ internal final class ParameterCatalog: Sendable {
                 }
             }
         }
-        return catalog
     }
 
     func add(_ model: Model) {

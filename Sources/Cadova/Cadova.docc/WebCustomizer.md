@@ -42,9 +42,9 @@ Each type of parameter gets its own kind of control:
 | A ``ParameterChoice`` enum | Buttons for up to four cases, a menu for more |
 | `String` | A text field |
 
-A parameter is identified by where it's declared, not by its label, so you're free to reword labels. When you build a model yourself, its parameters have their default values.
+A parameter is identified by the file it's declared in and its label. Moving a declaration within its file, or editing the code around it, keeps its identity, so settings files that visitors saved still fit. Renaming its label or moving it to another file makes it a new parameter, which starts at its default. A label can therefore only be declared once in a file: when two declarations in one file have the same label, the build fails with an error that names the label, the file and the lines of both. Parameters in different files can share a label, and are still separate parameters. When you build a model yourself, its parameters have their default values.
 
-Parameters can also be declared elsewhere in a model's code, such as in a geometry's `body` or as properties of your own geometry types. A parameter declared as a property is one parameter however many times the geometry is used, so `Plate(columns: 3)` and `Plate(columns: 6)` in the same model share a single control. Declared in the model instead, each gets a control of its own. Cadova warns in the browser's console when uses of one parameter have different defaults or settings.
+Parameters can also be declared elsewhere in a model's code, such as in a geometry's `body` or as properties of your own geometry types. A parameter declared as a property is one parameter however many times the geometry is used, so `Plate(columns: 3)` and `Plate(columns: 6)` in the same model share a single control. Declared in the model instead, each with a label of its own, each gets a control of its own. Cadova warns in the browser's console when uses of one parameter have different defaults or settings.
 
 The page's heading and introduction come from the model's ``Metadata``, and a line below them names its author and license:
 
@@ -86,7 +86,7 @@ await Project {
 }
 ```
 
-Models share a parameter's value when they use the same declaration of it. If the jar and the lid each declare a "Diameter" parameter, changing it on one tab leaves the other alone. To give them one value, declare the parameter in the project, or in a ``Group``:
+Models share a parameter's value when they use the same declaration of it. If the jar and the lid each declare a parameter of their own, such as "Jar diameter" and "Lid diameter", changing one on its tab leaves the other alone. Declared in the same file, they need different labels, since two "Diameter" declarations in one file are an error. To give them one value, declare the parameter once, in the project or in a ``Group``:
 
 ```swift
 await Project {
@@ -179,14 +179,14 @@ The file is JSON:
   "product": "sprue-holder",
   "model": "holder",
   "values": {
-    "4f1c2a9e": 60,
-    "9b07d3c1": "square",
-    "c2e8a410": true
+    "4f1c2a9e07d3c1b85e6a0f2d9c4b7a31": 60,
+    "9b07d3c1c2e8a4104f1c2a9e5d6b8f07": "square",
+    "c2e8a4105d6b8f079b07d3c14f1c2a9e": true
   }
 }
 ```
 
-The keys under `values` are the ones the page uses for the parameters, which stand for where each parameter is declared, so a file only fits the customizer it was saved from, and models that share a parameter share its value in the file too.
+The keys under `values` are the ones the page uses for the parameters. Each is a string of 32 hexadecimal digits that stands for the file the parameter is declared in and its label, and doesn't reveal either. Models that share a parameter share its value in the file too. A file keeps fitting the customizer as the model is edited, including when declarations move within their files. A value whose parameter was renamed, or moved to another file, no longer matches it: the page keeps or ignores it like the value of any parameter it doesn't know, as described below, and the parameter keeps its default.
 
 Loading a file replaces every changed value on the page with the file's, builds the model again, and switches to the model it names, if the page has it. The page refuses a file as a whole, and changes nothing, when it isn't JSON, isn't a settings file, was saved from another product's customizer, or comes from a newer version of the format than the page reads.
 

@@ -45,7 +45,7 @@ internal struct ModelLogger: Sendable {
         warning("""
             Parameter "\(first.label)" is used with \(difference). Every use of one declaration shares \
             its value, so a customizer offers one control, with the settings of the first use. To give each \
-            use a control of its own, declare the parameters in the model and pass their values on.
+            use a control of its own, declare a parameter for each in the model, with a label of its own, and pass their values on.
             """)
     }
 

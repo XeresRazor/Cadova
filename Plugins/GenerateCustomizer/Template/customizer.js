@@ -19,11 +19,12 @@ import { resetStates, resetUpdates } from "./reset.js";
 const $ = (id) => document.getElementById(id);
 
 // The models and their parameters come from the model itself, listed once it has loaded. A
-// parameter is identified by an opaque key, which only has to agree with the model built along with
-// this page. The key stands for where the parameter is declared, so models that use the same
-// declaration share its value, such as one declared for a whole project. Only changed values are
-// kept, by key; everything else has its default. Values aren't kept in the address, since a link
-// would outlive the keys.
+// parameter is identified by an opaque key, which the page never takes apart. The key stands for
+// the file the parameter is declared in and its label, so models that use the same declaration
+// share its value, such as one declared for a whole project, and a key stays the same when the
+// model's source is edited around the declaration. Only changed values are kept, by key; everything
+// else has its default. Values aren't kept in the address, since a link would outlive the keys,
+// which change when a label is renamed.
 //
 // Which parameters a model uses can depend on its values, such as a choice of shape that each has
 // parameters of its own, so every preview reports the ones it used, and the form follows. A model's

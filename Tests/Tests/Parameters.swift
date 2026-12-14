@@ -89,6 +89,11 @@ private struct ColumnPlate: Geometry3D {
     }
 }
 
+// A project to build, as `Project` builds it, without ending the process when it fails
+private func projectBuild(root: URL, @ProjectContentBuilder content: @Sendable @escaping () async -> [BuildDirective]) -> ProjectBuild {
+    ProjectBuild(root: root, options: [], content: content)
+}
+
 struct ParameterTests {
     @Test func `Uses of one declaration that describe it differently are reported`() async throws {
         // The geometry is made while recording, as a model's is, so its parameters record in order
@@ -161,19 +166,151 @@ struct ParameterTests {
         #expect(listing.values.isEmpty)
     }
 
-    @Test func `Parameters are identified by their declaration, not their label`() {
-        let first = ParameterDescriptor.key(label: "Width", fileID: "Model/main.swift", line: 12, column: 6)
-        #expect(first == ParameterDescriptor.key(label: "Width", fileID: "Model/main.swift", line: 12, column: 6))
-        #expect(first != ParameterDescriptor.key(label: "Width", fileID: "Model/main.swift", line: 13, column: 6))
-        #expect(first != ParameterDescriptor.key(label: "Width", fileID: "Model/main.swift", line: 12, column: 7))
-        // A declaration in a function can be given different labels
-        #expect(first != ParameterDescriptor.key(label: "Depth", fileID: "Model/main.swift", line: 12, column: 6))
-        // Keys are opaque, so a customizer's page doesn't reveal the model's source
-        #expect(first.count == 32 && first.allSatisfy(\.isHexDigit))
+    @Test func `Parameters are identified by their file and label`() {
+        let first = ParameterDescriptor.key(label: "Width", fileID: "Model/main.swift")
+        #expect(first == ParameterDescriptor.key(label: "Width", fileID: "Model/main.swift"))
+        #expect(first != ParameterDescriptor.key(label: "Depth", fileID: "Model/main.swift"))
+        #expect(first != ParameterDescriptor.key(label: "Width", fileID: "Model/plate.swift"))
+        #expect(first != ParameterDescriptor.key(label: "Width", fileID: "Other/main.swift"))
+        // The file and the label are kept apart, so moving text from one to the other changes the key
+        #expect(ParameterDescriptor.key(label: "b", fileID: "a") != ParameterDescriptor.key(label: "", fileID: "ab"))
+        // Keys are opaque, so a customizer's page doesn't reveal the model's source, and they are
+        // only hexadecimal digits, which suit JSON, addresses and element IDs, whatever the label
+        for (label, fileID) in [("Width", "Model/main.swift"), ("Länge / Höhe \"x\" <&>", "My Model/main file.swift"), ("", "")] {
+            let key = ParameterDescriptor.key(label: label, fileID: fileID)
+            #expect(key.count == 32 && key.allSatisfy { $0.isHexDigit && ($0.isNumber || $0.isLowercase) })
+            #expect(key == ParameterDescriptor.key(label: label, fileID: fileID)) // deterministic
+        }
+        // A fixed value, so that a change to the format, which would make saved settings stop
+        // fitting, doesn't go unnoticed
+        #expect(first == "5bc661b28281dd30c603a61fa1eb99e7")
 
-        @Parameter("Size") var size = 1.0
-        #expect(_size.key != ParametricBox.sizeKey)
         #expect(ParametricBox().size == 1 && ParametricBox.sizeKey == ParametricBox.sizeKey)
+    }
+
+    @Test func `A parameter keeps its key when its declaration moves within its file`() {
+        // As the same declaration after an edit that moves it to another line or column
+        let original = Parameter(wrappedValue: 1.0, "Width", fileID: "Model/main.swift", line: 12, column: 6)
+        let moved = Parameter(wrappedValue: 1.0, "Width", fileID: "Model/main.swift", line: 40, column: 10)
+        let ranged = Parameter(wrappedValue: 1.0, "Width", in: 0...5, fileID: "Model/main.swift", line: 41, column: 1)
+        let unit = Parameter(wrappedValue: 1.0, "Width", unit: "mm", fileID: "Model/main.swift", line: 42, column: 2)
+        let both = Parameter(wrappedValue: 1.0, "Width", in: 0...5, unit: "mm", fileID: "Model/main.swift", line: 43, column: 3)
+        for parameter in [moved, ranged, unit, both] {
+            #expect(parameter.key == original.key)
+        }
+        #expect(original.key == ParameterDescriptor.key(label: "Width", fileID: "Model/main.swift"))
+        // The site is kept apart from the key, for errors to name
+        #expect(original.site == ParameterSite(fileID: "Model/main.swift", line: 12, column: 6))
+        #expect(moved.site == ParameterSite(fileID: "Model/main.swift", line: 40, column: 10))
+
+        // Control: the label and the file do change it
+        #expect(Parameter(wrappedValue: 1.0, "Depth", fileID: "Model/main.swift", line: 12, column: 6).key != original.key)
+        #expect(Parameter(wrappedValue: 1.0, "Width", fileID: "Model/plate.swift", line: 12, column: 6).key != original.key)
+
+        // A declaration in this file has the key of this file and its label
+        @Parameter("Moved") var moving = 1.0
+        #expect(_moving.key == ParameterDescriptor.key(label: "Moved", fileID: #fileID))
+    }
+
+    @Test func `Two declarations of one label in one file are an error that names both lines`() async throws {
+        let tempDir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let catalog = await ParameterCatalog.collect(options: []) {
+            await Model(tempDir.appending(path: "jar").path) {
+                @Parameter("Diameter") var diameter = 60.0
+                Cylinder(diameter: diameter, height: 80)
+            }
+            await Model(tempDir.appending(path: "lid").path) {
+                @Parameter("Diameter") var diameter = 62.0
+                Cylinder(diameter: diameter, height: 5)
+            }
+        }
+        let duplicate = try #require(catalog.duplicates.first)
+        #expect(catalog.duplicates.count == 1)
+        #expect(duplicate.label == "Diameter" && duplicate.fileID == #fileID)
+        let lines = duplicate.sites.map(\.line)
+        #expect(lines.count == 2 && lines[0] < lines[1] && lines[1] == lines[0] + 4)
+        #expect(duplicate.description.contains(#"Parameter "Diameter""#))
+        #expect(duplicate.description.contains(#fileID))
+        #expect(duplicate.description.contains("lines \(lines[0]) and \(lines[1])"))
+
+        // Within one model too, and on one line, where the columns tell them apart
+        let declarations = ParameterDeclarations()
+        let site = { (line: Int, column: Int) in ParameterSite(fileID: "Model/main.swift", line: line, column: column) }
+        let key = ParameterDescriptor.key(label: "Width", fileID: "Model/main.swift")
+        declarations.register(key: key, label: "Width", site: site(30, 5))
+        declarations.register(key: key, label: "Width", site: site(30, 5)) // read again: one declaration
+        #expect(declarations.duplicates.isEmpty)
+        declarations.register(key: key, label: "Width", site: site(30, 40))
+        #expect(declarations.duplicates.map(\.description) == [
+            #"Parameter "Width" is declared more than once in Model/main.swift, on line 30, column 5 and line 30, column 40. "#
+                + "A parameter is identified by its file and label, so a label can only be declared once in a file. "
+                + "Give each of these parameters a label of its own.",
+        ])
+        declarations.register(key: key, label: "Width", site: site(12, 1))
+        #expect(declarations.duplicates.first?.sites.map(\.line) == [12, 30, 30])
+    }
+
+    @Test func `A project with two declarations of one label in one file fails to build or list`() async throws {
+        let tempDir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let build = projectBuild(root: tempDir.appending(path: "project")) {
+            await Model("first", options: .format3D(.stl)) {
+                @Parameter("Thickness") var thickness = 2.0
+                Box(thickness)
+            }
+            await Model("second", options: .format3D(.stl)) {
+                @Parameter("Thickness") var thickness = 3.0
+                Box(thickness)
+            }
+        }
+        #expect(await build.run(request: nil, context: EvaluationContext()) == 1)
+
+        // Listing parameters fails too, and writes nothing for a customizer to use
+        let listURL = tempDir.appending(path: "parameters.json")
+        #expect(await build.run(request: CustomizerRequest(parameterListPath: listURL.path), context: EvaluationContext()) == 1)
+        #expect(FileManager.default.fileExists(atPath: listURL.path) == false)
+
+        // Control: one declaration read by both models builds
+        let shared = Parameter(wrappedValue: 2.0, "Thickness")
+        let sharing = projectBuild(root: tempDir.appending(path: "shared")) {
+            await Model("first", options: .format3D(.stl)) { Box(shared.wrappedValue) }
+            await Model("second", options: .format3D(.stl)) { Box(shared.wrappedValue + 1) }
+        }
+        #expect(await sharing.run(request: nil, context: EvaluationContext()) == 0)
+        #expect(await sharing.run(request: CustomizerRequest(parameterListPath: listURL.path), context: EvaluationContext()) == 0)
+        let json = try JSONSerialization.jsonObject(with: Data(contentsOf: listURL)) as? [String: Any]
+        let keys = (json?["models"] as? [[String: Any]])?.compactMap { ($0["parameters"] as? [[String: Any]])?.first?["key"] as? String }
+        #expect(keys == [shared.key, shared.key])
+    }
+
+    @Test func `The same label in different files is separate parameters`() async throws {
+        let tempDir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        // As if declared in two files of a model's package
+        let plate = Parameter(wrappedValue: 40.0, "Width", fileID: "Model/Plate.swift", line: 3, column: 5)
+        let spacer = Parameter(wrappedValue: 20.0, "Width", fileID: "Model/main.swift", line: 3, column: 5)
+        #expect(plate.key != spacer.key)
+
+        let catalog = await ParameterCatalog.collect(options: []) {
+            await Model(tempDir.appending(path: "plate").path) { Box(plate.wrappedValue) }
+            await Model(tempDir.appending(path: "spacer").path) { Box(spacer.wrappedValue) }
+        }
+        #expect(catalog.duplicates.isEmpty)
+        let json = try JSONSerialization.jsonObject(with: catalog.jsonData()) as? [String: Any]
+        let keys = (json?["models"] as? [[String: Any]])?.compactMap { ($0["parameters"] as? [[String: Any]])?.first?["key"] as? String }
+        #expect(keys == [plate.key, spacer.key])
+
+        // A chosen value reaches only the one it's chosen for
+        var environment = EnvironmentValues.defaultEnvironment
+        environment.parameterValues = [spacer.key: "25"]
+        environment.whileCurrent {
+            #expect(plate.wrappedValue == 40 && spacer.wrappedValue == 25)
+        }
     }
 
     @Test func `Chosen values reach standalone models`() async throws {
@@ -184,8 +321,8 @@ struct ParameterTests {
         let builderValue = CapturedValue<Double>()
         let bodyVolume = CapturedValue<Double>()
 
-        // A separate declaration with the same label is a separate parameter, with its own value
-        let size = Parameter(wrappedValue: 1.0, "Size")
+        // A declaration with another label is a separate parameter, with its own value
+        let size = Parameter(wrappedValue: 1.0, "Builder size")
         let request = CustomizerRequest(values: [size.key: "2", ParametricBox.sizeKey: "5"])
 
         await CustomizerRequest.$overridden.withValue(request) {
@@ -235,8 +372,8 @@ struct ParameterTests {
 
         let jarDiameter = CapturedValue<Double>()
         let lidDiameter = CapturedValue<Double>()
-        let jarParameter = Parameter(wrappedValue: 60.0, "Diameter")
-        let lidParameter = Parameter(wrappedValue: 60.0, "Diameter")
+        let jarParameter = Parameter(wrappedValue: 60.0, "Jar diameter")
+        let lidParameter = Parameter(wrappedValue: 60.0, "Lid diameter")
         let request = CustomizerRequest(model: "lid", values: [lidParameter.key: "75"], outputDirectory: outputDir.path)
 
         await CustomizerRequest.$overridden.withValue(request) {
@@ -542,11 +679,11 @@ struct ParameterTests {
 
         let catalog = await ParameterCatalog.collect(options: []) {
             await Model(tempDir.appending(path: "plate").path) {
-                // Every use of one declaration is one parameter, but a separate declaration is a
-                // separate parameter, even with the same label
+                // Every use of one declaration is one parameter, and a separate declaration, with a
+                // label of its own, is a separate parameter
                 Plate()
                 Plate().translated(x: 100)
-                @Parameter("Width") var width = 40.0
+                @Parameter("Base width") var width = 40.0
                 Box(width)
             }
             await Group("parts") {
@@ -565,7 +702,8 @@ struct ParameterTests {
             ($0["name"] as? String ?? "", ($0["parameters"] as? [[String: Any]] ?? []).compactMap { $0["label"] as? String })
         })
         #expect(parameters["parts/peg"] == ["Count", "Finish"])
-        #expect(parameters[tempDir.appending(path: "plate").path] == ["Width", "Rounded", "Radius", "Width"])
+        #expect(parameters[tempDir.appending(path: "plate").path] == ["Width", "Rounded", "Radius", "Base width"])
+        #expect(catalog.duplicates.isEmpty)
         let keys = models.flatMap { ($0["parameters"] as? [[String: Any]] ?? []).compactMap { $0["key"] as? String } }
         #expect(keys.count == 6 && Set(keys).count == 6)
 
@@ -632,7 +770,7 @@ struct ParameterTests {
                 Cylinder(diameter: diameter, height: 80)
             }
             await Model(tempDir.appending(path: "lid").path) {
-                @Parameter("Diameter") var diameter = 60.0
+                @Parameter("Lid diameter") var diameter = 60.0
                 Cylinder(diameter: diameter, height: 5)
             }
         }
@@ -776,6 +914,7 @@ struct ParameterTests {
         // One declaration is one parameter, wherever a model gets it from
         let sizeKeys = models.compactMap { ($0["parameters"] as? [[String: Any]])?.first?["key"] as? String }
         #expect(sizeKeys.count == 4 && Set(sizeKeys).count == 1)
+        #expect(catalog.duplicates.isEmpty)
     }
 
     @Test func `A project's content reads the values a customizer chose`() async throws {

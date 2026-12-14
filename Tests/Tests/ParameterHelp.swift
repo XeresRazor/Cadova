@@ -97,8 +97,8 @@ struct ParameterHelpTests {
         #expect(SectionedSize(section: "A").sizeParameter.key == SectionedSize(section: "B").sizeParameter.key)
         #expect(SectionedSize(section: nil).sizeParameter.key == SectionedSize(section: "B").sizeParameter.key)
 
-        // Control: the key does depend on the declaration
-        @Parameter("Size") var other = 5.0
+        // Control: the key does depend on the label
+        @Parameter("Other size") var other = 5.0
         #expect(_other.key != SectionedSize.sizeKey)
 
         // A chosen value reaches every use, whatever section it has
@@ -143,6 +143,8 @@ struct ParameterHelpTests {
         // One parameter for every model, since one declaration has one key
         #expect(Set(parameters.compactMap { $0["key"] as? String }) == [SectionedSize.sizeKey])
         #expect(parameters.map { $0["section"] as? String } == ["Body", "Lid", nil])
+        // One declaration read by every model is not a duplicate
+        #expect(catalog.duplicates.isEmpty)
         // Control: a model that has no section has no key for it
         #expect(parameters[2]["section"] == nil)
     }

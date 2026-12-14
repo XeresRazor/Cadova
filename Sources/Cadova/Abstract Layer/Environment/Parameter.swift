@@ -21,9 +21,12 @@ import Foundation
 /// }
 /// ```
 ///
-/// A parameter is identified by where it's declared, so every use of the same declaration shares its
-/// value, across models too, while separate declarations are separate parameters, even with the
-/// same label.
+/// A parameter is identified by the file it's declared in and its label, so every use of the same
+/// declaration shares its value, across models too. Moving a declaration within its file keeps its
+/// identity, and with it the values visitors saved, while renaming its label or moving it to another
+/// file makes it a new parameter. A label can therefore only be declared once in a file: a build
+/// with two declarations of one label in one file fails, with an error that names both lines.
+/// Declarations in different files are separate parameters, even with the same label.
 ///
 /// Parameters can be declared anywhere in a model's code, such as in a geometry's `body` or as a
 /// property of a geometry type. A property is one parameter however many instances there are, so
@@ -46,9 +49,12 @@ import Foundation
     /// What a customizer calls the parameter.
     let label: String
 
-    /// Identifies the parameter within its model: where it's declared, and its label, since a
-    /// declaration in a function can be given different labels. Customizers treat it as opaque.
+    /// Identifies the parameter: the file it's declared in, and its label. Customizers treat it as
+    /// opaque.
     internal let key: String
+
+    /// Where the parameter is declared, which tells apart declarations with the same key.
+    internal let site: ParameterSite
 
     /// The value the parameter has unless a customizer chooses another.
     let defaultValue: Value
@@ -83,9 +89,11 @@ import Foundation
     ///   - section: The name of the section a customizer lists the parameter under. Parameters
     ///     with the same section are grouped, in the order the first one of each appears.
     ///   - help: Help a customizer shows in a popover next to the parameter.
-    ///   - fileID: Where the parameter is declared, which identifies it. Leave this at its default.
-    ///   - line: Where the parameter is declared, which identifies it. Leave this at its default.
-    ///   - column: Where the parameter is declared, which identifies it. Leave this at its default.
+    ///   - fileID: The file the parameter is declared in, which, with the label, identifies it.
+    ///     Leave this at its default.
+    ///   - line: The line the parameter is declared on, which errors name. Leave this at its default.
+    ///   - column: The column the parameter is declared at, which errors name. Leave this at its
+    ///     default.
     public init(
         wrappedValue: Value,
         _ label: String,
@@ -97,7 +105,7 @@ import Foundation
         column: Int = #column
     ) {
         self.init(label: label, defaultValue: wrappedValue, description: description, section: section, help: help, minimum: nil, maximum: nil, step: nil,
-                  unit: nil, key: ParameterDescriptor.key(label: label, fileID: fileID, line: line, column: column))
+                  unit: nil, site: ParameterSite(fileID: fileID, line: line, column: column))
     }
 
     /// Creates a parameter with a label, a default value and a range for customizers to offer.
@@ -116,9 +124,11 @@ import Foundation
     ///   - section: The name of the section a customizer lists the parameter under. Parameters
     ///     with the same section are grouped, in the order the first one of each appears.
     ///   - help: Help a customizer shows in a popover next to the parameter.
-    ///   - fileID: Where the parameter is declared, which identifies it. Leave this at its default.
-    ///   - line: Where the parameter is declared, which identifies it. Leave this at its default.
-    ///   - column: Where the parameter is declared, which identifies it. Leave this at its default.
+    ///   - fileID: The file the parameter is declared in, which, with the label, identifies it.
+    ///     Leave this at its default.
+    ///   - line: The line the parameter is declared on, which errors name. Leave this at its default.
+    ///   - column: The column the parameter is declared at, which errors name. Leave this at its
+    ///     default.
     public init(
         wrappedValue: Value,
         _ label: String,
@@ -133,7 +143,7 @@ import Foundation
     ) where Value: Comparable {
         self.init(label: label, defaultValue: wrappedValue, description: description, section: section, help: help,
                   minimum: range.lowerBound, maximum: range.upperBound, step: step, unit: nil,
-                  key: ParameterDescriptor.key(label: label, fileID: fileID, line: line, column: column))
+                  site: ParameterSite(fileID: fileID, line: line, column: column))
     }
 
     /// Creates a number parameter with a label, a default value and a unit that customizers show
@@ -151,9 +161,11 @@ import Foundation
     ///   - section: The name of the section a customizer lists the parameter under. Parameters
     ///     with the same section are grouped, in the order the first one of each appears.
     ///   - help: Help a customizer shows in a popover next to the parameter.
-    ///   - fileID: Where the parameter is declared, which identifies it. Leave this at its default.
-    ///   - line: Where the parameter is declared, which identifies it. Leave this at its default.
-    ///   - column: Where the parameter is declared, which identifies it. Leave this at its default.
+    ///   - fileID: The file the parameter is declared in, which, with the label, identifies it.
+    ///     Leave this at its default.
+    ///   - line: The line the parameter is declared on, which errors name. Leave this at its default.
+    ///   - column: The column the parameter is declared at, which errors name. Leave this at its
+    ///     default.
     public init(
         wrappedValue: Value,
         _ label: String,
@@ -166,7 +178,7 @@ import Foundation
         column: Int = #column
     ) where Value: NumericParameterValue {
         self.init(label: label, defaultValue: wrappedValue, description: description, section: section, help: help, minimum: nil, maximum: nil, step: nil,
-                  unit: unit, key: ParameterDescriptor.key(label: label, fileID: fileID, line: line, column: column))
+                  unit: unit, site: ParameterSite(fileID: fileID, line: line, column: column))
     }
 
     /// Creates a number parameter with a label, a default value, a range for customizers to offer
@@ -187,9 +199,11 @@ import Foundation
     ///   - section: The name of the section a customizer lists the parameter under. Parameters
     ///     with the same section are grouped, in the order the first one of each appears.
     ///   - help: Help a customizer shows in a popover next to the parameter.
-    ///   - fileID: Where the parameter is declared, which identifies it. Leave this at its default.
-    ///   - line: Where the parameter is declared, which identifies it. Leave this at its default.
-    ///   - column: Where the parameter is declared, which identifies it. Leave this at its default.
+    ///   - fileID: The file the parameter is declared in, which, with the label, identifies it.
+    ///     Leave this at its default.
+    ///   - line: The line the parameter is declared on, which errors name. Leave this at its default.
+    ///   - column: The column the parameter is declared at, which errors name. Leave this at its
+    ///     default.
     public init(
         wrappedValue: Value,
         _ label: String,
@@ -205,15 +219,16 @@ import Foundation
     ) where Value: NumericParameterValue {
         self.init(label: label, defaultValue: wrappedValue, description: description, section: section, help: help,
                   minimum: range.lowerBound, maximum: range.upperBound, step: step, unit: unit,
-                  key: ParameterDescriptor.key(label: label, fileID: fileID, line: line, column: column))
+                  site: ParameterSite(fileID: fileID, line: line, column: column))
     }
 
     private init(
         label: String, defaultValue: Value, description: String?, section: String?, help: ParameterHelp?, minimum: Value?, maximum: Value?, step: Value?,
-        unit: String?, key: String
+        unit: String?, site: ParameterSite
     ) {
         self.label = label
-        self.key = key
+        self.key = ParameterDescriptor.key(label: label, fileID: site.fileID)
+        self.site = site
         self.defaultValue = defaultValue
         self.description = description
         self.section = section
@@ -223,10 +238,12 @@ import Foundation
         self.step = step
         self.unit = unit
         ParameterRecorder.current?.recordDeclaration(descriptor)
+        ParameterDeclarations.current?.register(key: key, label: label, site: site)
     }
 
     public var wrappedValue: Value {
         ParameterRecorder.current?.record(descriptor)
+        ParameterDeclarations.current?.register(key: key, label: label, site: site)
         return EnvironmentValues.current.parameterValue(key, label: label) ?? defaultValue
     }
 

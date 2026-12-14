@@ -7,8 +7,10 @@
 //     { "format": "cadova-configuration", "version": 1, "product": "sprue-holder",
 //       "model": "holder", "values": { "<parameter key>": <value>, ... } }
 //
-// It holds the values that differ from their defaults, by parameter key, and the model on screen. Its
-// name and extension come from the product, such as "sprue-holder.sprue-holder".
+// It holds the values that differ from their defaults, by parameter key, and the model on screen. A
+// key is an opaque string that stands for the file a parameter is declared in and its label, so a
+// file still fits after the model is edited, unless a label is renamed or moved to another file.
+// Its name and extension come from the product, such as "sprue-holder.sprue-holder".
 
 export const FORMAT = "cadova-configuration";
 
