@@ -3,7 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
     TOOLS_THRESHOLD, sectionName, groupKey, groupBySection, showsTools, normalizeQuery, parameterMatches,
-    matchingKeys, describeGroups, reconcileContainers, planMoves, labelClickAction, resolveHelpImage, placePopover, createStore, storageKey,
+    matchingKeys, describeGroups, reconcileContainers, planMoves, labelClickAction, isFoldable, startsFolded, resolveHelpImage, placePopover, createStore, storageKey,
 } from "./sections.js";
 
 const p = (key, extra = {}) => ({ key, label: key.toUpperCase(), type: "number", default: 1, ...extra });
@@ -295,4 +295,24 @@ test("a kept container that is new or not wanted is ignored", () => {
 test("clicking the label of a folded field unfolds it and stops the click reaching the control", () => {
     assert.equal(labelClickAction(true), "unfold-and-prevent");
     assert.equal(labelClickAction(false), "focus");
+});
+
+test("every kind of field folds except a switch", () => {
+    for (const type of ["number", "integer", "angle", "choice", "color", "text"]) {
+        assert.equal(isFoldable(p("x", { type })), true, type);
+    }
+    assert.equal(isFoldable(p("x", { type: "choice", options: [1, 2, 3, 4, 5].map((v) => ({ value: v, label: String(v) })) })), true);
+    assert.equal(isFoldable(p("x", { type: "boolean", default: false })), false);
+    // A type the page doesn't know is shown as text, which folds
+    assert.equal(isFoldable(p("x", { type: "something new" })), true);
+    assert.equal(isFoldable(p("x", { type: undefined })), true);
+});
+
+test("a field starts folded only when it folds and was left folded", () => {
+    assert.equal(startsFolded(p("x"), "collapsed"), true);
+    assert.equal(startsFolded(p("x"), "open"), false);
+    assert.equal(startsFolded(p("x"), null), false);
+    // A switch remembered as folded still shows
+    const flag = p("x", { type: "boolean", default: true });
+    for (const stored of ["collapsed", "open", null]) assert.equal(startsFolded(flag, stored), false, String(stored));
 });

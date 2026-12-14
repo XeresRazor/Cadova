@@ -518,6 +518,24 @@ def test_parameter_reset(browser, base_url):
     toggle.click()
     expect(page.number_field("Width")).to_have_value("40")
 
+    # A switch sits in its label's row, so it has no fold arrow and never folds. Its tab order is the
+    # reset button, then the switch, which Space flips; its label flips it too.
+    thick_field = page.page.locator(".field").filter(has=page.page.locator(".field-title label", has_text=re.compile("^Thick$")))
+    switch = page.page.get_by_role("checkbox", name="Thick")
+    expect(thick_field.locator(".field-toggle")).to_have_count(0)
+    expect(page.page.locator(".field .field-toggle").first).to_be_attached()
+    page.rebuild(lambda: thick_field.locator(".field-title label").click())
+    expect(switch).to_be_checked()
+    expect(thick).to_be_visible()
+    expect(switch).to_be_visible()
+    thick.focus()
+    page.page.keyboard.press("Tab")
+    expect(switch).to_be_focused()
+    page.rebuild(lambda: page.page.keyboard.press("Space"))
+    expect(switch).not_to_be_checked()
+    expect(thick).to_be_hidden()
+    check("collapsed" not in (thick_field.get_attribute("class") or ""), "The switch's field is folded")
+
     # While searching, the matching fields' buttons work as usual
     page.rebuild(lambda: page.set_number("Width", "70"))
     if page.page.locator("#form-tools").is_visible():

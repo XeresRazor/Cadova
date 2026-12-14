@@ -125,7 +125,8 @@
   .field label { font-weight: 600; font-size: 14px; }
   .field[hidden] { display: none; }
 
-  /* A field folds away to its label: its description and control, and a switch or swatch beside the label, hide */
+  /* A field folds away to its label: its description and control, and a swatch beside the label, hide. A switch
+     doesn't fold, so it has no arrow, and its label lines up with the labels after their arrows. */
   .field-toggle, .section-toggle, .help-button {
     font: inherit; color: var(--muted); background: none; border: none; cursor: pointer;
   }
@@ -137,8 +138,8 @@
   }
   .field-toggle[aria-expanded="false"]::before { transform: rotate(-45deg); }
   .field-toggle:hover, .section-toggle:hover, .help-button:hover { color: var(--text); }
-  .field.collapsed .help, .field.collapsed .control,
-  .field.collapsed .field-head > .toggle, .field.collapsed .field-head > .swatch { display: none; }
+  .field-title > label:first-child { margin-left: 22px; }
+  .field.collapsed .help, .field.collapsed .control, .field.collapsed .field-head > .swatch { display: none; }
   .field.collapsed { padding-bottom: 8px; }
 
   .help-button {

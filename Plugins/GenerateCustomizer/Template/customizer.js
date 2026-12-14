@@ -11,7 +11,7 @@ import { ViewportRenderer } from "./rendering.js";
 import { setupLighting } from "./lighting.js";
 import {
     sectionName, groupBySection, showsTools, matchingKeys, describeGroups, reconcileContainers,
-    resolveHelpImage, placePopover, createStore, storageKey, planMoves, labelClickAction,
+    resolveHelpImage, placePopover, createStore, storageKey, planMoves, labelClickAction, isFoldable, startsFolded,
 } from "./sections.js";
 import { colorHex, fitValue, isDefault, parse, serialize, fileName, fileExtension, loadMessage } from "./configuration.js";
 import { resetStates, resetUpdates } from "./reset.js";
@@ -596,24 +596,29 @@ function field(parameter, index) {
     label.textContent = parameter.label;
 
     // A button of its own folds the field away, so that the label keeps its meaning of focusing the
-    // control. The label of a folded field unfolds it, and then does its usual job.
-    const collapseKey = storageKey("fields", pageKey, parameter.key);
-    const collapse = Object.assign(document.createElement("button"), { type: "button", className: "field-toggle" });
-    collapse.setAttribute("aria-label", `Show or hide ${parameter.label}`);
-    const setCollapsed = (collapsed, remember = true) => {
-        element.classList.toggle("collapsed", collapsed);
-        collapse.setAttribute("aria-expanded", String(!collapsed));
-        if (remember) store.set(collapseKey, collapsed ? "collapsed" : "open");
-    };
-    collapse.addEventListener("click", () => setCollapsed(!element.classList.contains("collapsed")));
-    label.addEventListener("click", (event) => {
-        if (labelClickAction(element.classList.contains("collapsed")) !== "unfold-and-prevent") return;
-        setCollapsed(false);
-        // The label's control, now shown, isn't clicked by this click: it could flip a checkbox
-        event.preventDefault();
-    });
-    setCollapsed(store.get(collapseKey) === "collapsed", false);
-    title.append(collapse, label);
+    // control. The label of a folded field unfolds it, and then does its usual job. A switch has no
+    // such button and never folds, since it sits in the label's row; its label flips it as usual.
+    let collapse = null;
+    if (isFoldable(parameter)) {
+        const collapseKey = storageKey("fields", pageKey, parameter.key);
+        collapse = Object.assign(document.createElement("button"), { type: "button", className: "field-toggle" });
+        collapse.setAttribute("aria-label", `Show or hide ${parameter.label}`);
+        const setCollapsed = (collapsed, remember = true) => {
+            element.classList.toggle("collapsed", collapsed);
+            collapse.setAttribute("aria-expanded", String(!collapsed));
+            if (remember) store.set(collapseKey, collapsed ? "collapsed" : "open");
+        };
+        collapse.addEventListener("click", () => setCollapsed(!element.classList.contains("collapsed")));
+        label.addEventListener("click", (event) => {
+            if (labelClickAction(element.classList.contains("collapsed")) !== "unfold-and-prevent") return;
+            setCollapsed(false);
+            // The label's control, now shown, isn't clicked by this click: it could open a color picker
+            event.preventDefault();
+        });
+        setCollapsed(startsFolded(parameter, store.get(collapseKey)), false);
+        title.append(collapse);
+    }
+    title.append(label);
 
     const help = parameter.help;
     if (help && (help.text || help.image)) {
@@ -755,7 +760,7 @@ function field(parameter, index) {
     setValue(valueFor(parameter));
     controls.set(parameter.key, setValue);
     // Folded, the control is hidden, so the focus goes to the button that unfolds it
-    const focus = () => (element.classList.contains("collapsed") ? collapse : (focusTarget() ?? collapse)).focus();
+    const focus = () => (element.classList.contains("collapsed") ? collapse : (focusTarget() ?? collapse))?.focus();
     resets.set(parameter.key, { button: reset, focus, state: null });
     return element;
 }

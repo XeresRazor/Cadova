@@ -122,7 +122,7 @@ export function placePopover({ anchor, size, viewport, margin = 8, gap = 6 }) {
 }
 
 // The key a remembered state is stored under. `kind` is "sections" for a section's open state and
-// "fields" for a parameter's collapsed state. Each page has its own.
+// "fields" for a parameter's collapsed state, which only fields that can fold use. Each page has its own.
 export function storageKey(kind, page, id) {
     return `customizer.${kind}.${page}.${id}`;
 }
@@ -196,9 +196,23 @@ export function planMoves(current, wanted, keep) {
     return moves;
 }
 
+// Whether a parameter's field can be folded away. A switch can't: it sits in its label's row, so
+// folding it would hide almost nothing. Every other kind of field, including one the page shows as
+// text for a type it doesn't know, can.
+export function isFoldable(parameter) {
+    return parameter?.type !== "boolean";
+}
+
+// Whether a field starts folded, from the state remembered for it: "collapsed", "open" or null for
+// none. A field that can't be folded always shows its control, whatever is remembered for its key.
+export function startsFolded(parameter, stored) {
+    return isFoldable(parameter) && stored === "collapsed";
+}
+
 // What clicking a field's label does. On a folded field it unfolds the field and cancels the click,
 // since the browser would otherwise go on to activate the label's control, now hidden, such as by
-// flipping a checkbox. Otherwise the label does its usual job of focusing the control.
+// opening a color picker. Otherwise the label does its usual job of focusing the control, or of
+// flipping a switch, which is never folded.
 export function labelClickAction(collapsed) {
     return collapsed ? "unfold-and-prevent" : "focus";
 }
